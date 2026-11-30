@@ -238,6 +238,12 @@ const RecosteoAereoDialog: React.FC<Props> = ({ open, onClose, inicial = '', onA
     />
   );
 
+  // Un candado DURO es el de pago (ya pagada, cobrada o pago aplicado): esas no
+  // se tocan. El candado BLANDO —"no tiene peso ni medidas" / "no tiene tarifa"—
+  // es justo lo que esta pantalla sirve para arreglar, asi que deja capturar: el
+  // operador escribe la medida, vuelve a Revisar y la guia se desbloquea sola.
+  const bloqueoDuro = (b: string | null) => !!b && /pago|pagad[ao]/i.test(b);
+
   // Lo que de verdad se va a aplicar, con la misma regla que el backend: cambia
   // el dólar, cambia la ruta, cambia el tipo, o cambia el tipo de cambio a mano.
   const filasAAplicar = filas.filter((f) => !f.bloqueo && (
@@ -431,9 +437,10 @@ const RecosteoAereoDialog: React.FC<Props> = ({ open, onClose, inicial = '', onA
               <TableBody>
                 {filas.map((f) => {
                   const cambia = Math.abs(f.difUsd) >= 0.01;
+                  const duro = bloqueoDuro(f.bloqueo);
                   return (
                     <TableRow key={f.id} hover
-                      sx={{ opacity: f.bloqueo ? 0.55 : 1,
+                      sx={{ opacity: duro ? 0.55 : 1,
                             bgcolor: cambia && !f.bloqueo ? '#fff8e1' : undefined }}>
                       <TableCell>
                         <Typography variant="caption" fontWeight={700} sx={{ fontFamily: 'monospace' }}>
@@ -441,7 +448,10 @@ const RecosteoAereoDialog: React.FC<Props> = ({ open, onClose, inicial = '', onA
                         </Typography>
                         {f.bloqueo && (
                           <Tooltip title={f.bloqueo}>
-                            <Chip size="small" icon={<LockIcon />} label="bloqueada"
+                            <Chip size="small" icon={<LockIcon />}
+                              label={duro ? 'bloqueada' : 'captura medidas'}
+                              color={duro ? 'default' : 'warning'}
+                              variant={duro ? 'filled' : 'outlined'}
                               sx={{ ml: 0.5, height: 18, fontSize: 10 }} />
                           </Tooltip>
                         )}
@@ -450,16 +460,16 @@ const RecosteoAereoDialog: React.FC<Props> = ({ open, onClose, inicial = '', onA
                         </Typography>
                       </TableCell>
                       <TableCell align="right">
-                        {f.bloqueo ? f.actual.peso : celdaNum(f.tracking, 'weight', f.actual.peso)}
+                        {duro ? f.actual.peso : celdaNum(f.tracking, 'weight', f.actual.peso)}
                       </TableCell>
                       <TableCell align="center">
-                        {f.bloqueo ? (f.actual.largo ?? '-') : celdaNum(f.tracking, 'length', f.actual.largo)}
+                        {duro ? (f.actual.largo ?? '-') : celdaNum(f.tracking, 'length', f.actual.largo)}
                       </TableCell>
                       <TableCell align="center">
-                        {f.bloqueo ? (f.actual.ancho ?? '-') : celdaNum(f.tracking, 'width', f.actual.ancho)}
+                        {duro ? (f.actual.ancho ?? '-') : celdaNum(f.tracking, 'width', f.actual.ancho)}
                       </TableCell>
                       <TableCell align="center">
-                        {f.bloqueo ? (f.actual.alto ?? '-') : celdaNum(f.tracking, 'height', f.actual.alto)}
+                        {duro ? (f.actual.alto ?? '-') : celdaNum(f.tracking, 'height', f.actual.alto)}
                       </TableCell>
                       <TableCell align="right">
                         <Typography variant="caption">{f.nuevo.volumetrico.toFixed(2)} kg</Typography>
@@ -482,7 +492,7 @@ const RecosteoAereoDialog: React.FC<Props> = ({ open, onClose, inicial = '', onA
                           sx={{ height: 18, fontSize: 10 }} />
                       </TableCell>
                       <TableCell align="right">
-                        {f.bloqueo
+                        {duro
                           ? (
                             <Typography variant="caption">
                               ${f.nuevo.porKg}
@@ -512,7 +522,7 @@ const RecosteoAereoDialog: React.FC<Props> = ({ open, onClose, inicial = '', onA
                         )}
                       </TableCell>
                       <TableCell align="right">
-                        {f.bloqueo
+                        {duro
                           ? (
                             <Typography variant="caption">
                               {f.actual.tc > 0 ? f.actual.tc.toFixed(2) : '—'}
@@ -530,7 +540,7 @@ const RecosteoAereoDialog: React.FC<Props> = ({ open, onClose, inicial = '', onA
                         <Typography variant="caption">{fmtUsd(f.actual.usd)}</Typography>
                       </TableCell>
                       <TableCell align="right">
-                        {f.bloqueo
+                        {duro
                           ? (
                             <Typography variant="caption" fontWeight={700}>{fmtUsd(f.nuevo.usd)}</Typography>
                           )

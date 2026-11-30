@@ -2358,11 +2358,117 @@ export const recalcChinaStatuses = async (_req: Request, res: Response): Promise
     }
 };
 
+/**
+ * Rellena las medidas de una guía que YA existe pero cuyas cajas quedaron sin
+ * peso ni dimensiones (China no las había declarado al recibirla). Solo toca las
+ * cajas vacías Y sin pagar: no reescribe una medida que ya exista ni una guía ya
+ * cobrada, así que respeta "solo hacia adelante" —completar no es reescribir—.
+ * El costo se vuelve a sacar con el MISMO motor del reajuste (tarifa congelada,
+ * candados de pago), para que dé el mismo número que una captura manual.
+ * Devuelve cuántas cajas se completaron (tarea 1151).
+ */
+async function rellenarMedidasFaltantes(
+    fno: string,
+    cajas: any[],
+    quien: number | null,
+): Promise<number> {
+    const porChild = new Map<string, any>();
+    for (const c of cajas) {
+        const k = String(c?.childNo || '').trim();
+        if (k) porChild.set(k, c);
+    }
+
+    const vacios = await pool.query(
+        `SELECT id, child_no, tracking_internal
+           FROM packages
+          WHERE split_part(child_no, '-', 1) = $1
+            AND COALESCE(weight, 0) = 0 AND pkg_length IS NULL
+            AND COALESCE(monto_pagado, 0) = 0
+            AND COALESCE(client_paid, false) = false
+            AND COALESCE(payment_status::text, '') <> 'paid'`,
+        [fno],
+    );
+    if (!vacios.rows.length) return 0;
+
+    const { calcularRecosteo } = await import('./recosteoAereo');
+    const { actualizarSaldoGuia } = await import('./customerServiceController');
+    let hechas = 0;
+
+    for (const p of vacios.rows) {
+        const caja = porChild.get(String(p.child_no)) || porChild.get(String(p.tracking_internal));
+        if (!caja) continue;
+        const w = Number(caja.weight) || 0;
+        const L = Number(caja.long) || 0;
+        const W = Number(caja.width) || 0;
+        const H = Number(caja.height) || 0;
+        // Si MOJIE todavía no declara ni peso ni las tres medidas, se deja para
+        // después: no hay con qué completar.
+        if (!(w > 0) && !(L > 0 && W > 0 && H > 0)) continue;
+
+        const tk = String(p.child_no || p.tracking_internal);
+        const filas = await calcularRecosteo(
+            pool, [tk], [{ tracking: tk, weight: w, length: L, width: W, height: H }]);
+        const f = filas[0];
+        // bloqueo != null → sin tarifa con la que costear, o se coló un candado
+        // de pago entre medias: se deja para captura manual, no se fuerza.
+        if (!f || f.bloqueo) continue;
+
+        const singleCbm = Number(caja.singleCbm) > 0 ? Number(caja.singleCbm) : null;
+        const dim = `${f.nuevo.largo}x${f.nuevo.ancho}x${f.nuevo.alto}`;
+        const upd = await pool.query(
+            `UPDATE packages SET
+                 weight = $2,
+                 pkg_length = $3, pkg_width = $4, pkg_height = $5,
+                 long_cm = COALESCE(long_cm, $3),
+                 width_cm = COALESCE(width_cm, $4),
+                 height_cm = COALESCE(height_cm, $5),
+                 dimensions = $13,
+                 single_volume = $6,
+                 single_cbm = COALESCE($7, single_cbm),
+                 air_chargeable_weight = $8,
+                 air_price_per_kg = $9,
+                 air_sale_price = $10,
+                 air_tariff_type = COALESCE($11, air_tariff_type),
+                 air_price_assigned_at = NOW(),
+                 air_price_assigned_by = $12,
+                 updated_at = NOW()
+               WHERE id = $1
+                 AND COALESCE(weight, 0) = 0 AND pkg_length IS NULL
+                 AND COALESCE(monto_pagado, 0) = 0
+                 AND COALESCE(client_paid, false) = false
+                 AND COALESCE(payment_status::text, '') <> 'paid'
+               RETURNING id`,
+            [
+                p.id, f.nuevo.peso, f.nuevo.largo, f.nuevo.ancho, f.nuevo.alto,
+                f.nuevo.volumetrico > 0 ? f.nuevo.volumetrico : null,
+                singleCbm, f.nuevo.pesoCobrable, f.nuevo.porKg, f.nuevo.usd,
+                f.nuevo.tipo, quien, dim,
+            ],
+        );
+        if (!upd.rowCount) continue;
+
+        await actualizarSaldoGuia(tk, 'package').catch(() => {});
+        await pool.query(
+            `INSERT INTO package_history (package_id, status, notes, created_by, created_at)
+             VALUES ($1, $2, $3, $4, NOW())`,
+            [
+                p.id, f.estado || 'recepcion',
+                `Medidas completadas desde MOJIE: ${f.nuevo.peso}kg, ${dim}, cobrable `
+                + `${f.nuevo.pesoCobrable}kg × $${f.nuevo.porKg}/kg = $${f.nuevo.usd} USD.`,
+                quien,
+            ],
+        ).catch(() => {});
+        hechas++;
+    }
+    return hechas;
+}
+
 // ============================================
 // PULL: Consultar orden por código desde MJCustomer
 // GET /api/china/pull/:orderCode
 // ============================================
 export const pullFromMJCustomer = async (req: Request, res: Response): Promise<any> => {
+    const quien = Number((req as any).user?.userId || (req as any).user?.id) || null;
     try {
         const orderCode = String(req.params.orderCode || '').trim();
         if (!orderCode) {
@@ -2380,12 +2486,22 @@ export const pullFromMJCustomer = async (req: Request, res: Response): Promise<a
         }
         const fno = String(orden.fno || orderCode);
 
-        // Solo hacia adelante: si la guia ya esta en el sistema no se reingesta
-        // (no se reescriben registros viejos); solo se crean las que faltan.
+        // Solo hacia adelante: una guia que ya existe no se reingesta ni se le
+        // reescriben medidas buenas. PERO si alguna de sus cajas quedo SIN peso
+        // ni medidas —China aun no las declaraba al recibirla— y sigue sin pagar,
+        // aqui se RELLENA con lo que MOJIE ya trae: completar lo que nunca se
+        // capturo no es reescribir (tarea 1151).
         const existe = await pool.query(
             `SELECT 1 FROM packages WHERE split_part(child_no,'-',1) = $1 LIMIT 1`, [fno]);
         if (existe.rows.length) {
-            return res.json({ success: true, data: [{ fno, packagesCreated: 0, packagesUpdated: 0, nota: 'ya estaba en el sistema' }] });
+            const cajasExistente = await cajasDeOrden(orden.id);
+            const rellenadas = await rellenarMedidasFaltantes(fno, cajasExistente, quien);
+            return res.json({ success: true, data: [{
+                fno, packagesCreated: 0, packagesUpdated: rellenadas,
+                nota: rellenadas > 0
+                    ? `medidas completadas desde MOJIE (${rellenadas})`
+                    : 'ya estaba en el sistema',
+            }] });
         }
 
         const cajas = await cajasDeOrden(orden.id);
