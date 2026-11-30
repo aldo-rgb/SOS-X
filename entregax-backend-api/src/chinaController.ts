@@ -2752,6 +2752,34 @@ export const syncActiveMJCustomerOrders = async (): Promise<{
             try {
                 const fno = order.fno;
 
+                // Relleno automático de medidas (tarea 1151): si alguna caja de
+                // esta orden sigue SIN peso ni medidas y SIN pagar, se completa
+                // con lo que MOJIE ya declara. Mismo candado que el botón manual
+                // —solo vacías y no pagadas, nunca reescribe una medida buena ni
+                // una guía cobrada—. Se consulta a MOJIE SOLO si la BD dice que
+                // hace falta, para no gastar llamadas en órdenes ya completas.
+                try {
+                    const faltan = await pool.query(
+                        `SELECT 1 FROM packages
+                          WHERE split_part(child_no, '-', 1) = $1
+                            AND COALESCE(weight, 0) = 0 AND pkg_length IS NULL
+                            AND COALESCE(monto_pagado, 0) = 0
+                            AND COALESCE(client_paid, false) = false
+                            AND COALESCE(payment_status::text, '') <> 'paid'
+                          LIMIT 1`, [fno]);
+                    if (faltan.rows.length) {
+                        const ordenFill = await buscarOrdenPorFno(fno);
+                        if (ordenFill) {
+                            const cajasFill = await cajasDeOrden(ordenFill.id);
+                            const n = await rellenarMedidasFaltantes(fno, cajasFill, null);
+                            if (n > 0) console.log(`   📏 [CRON] ${fno}: ${n} caja(s) completada(s) desde MOJIE`);
+                            await dormir(1100);
+                        }
+                    }
+                } catch (e: any) {
+                    console.warn(`   ⚠️ [CRON] relleno ${fno}: ${e?.message}`);
+                }
+
                 // Trayectoria de la orden: primero con el childNo que ya tenemos en
                 // packages (0 llamadas de resolución); si gzmojie no lo reconoce
                 // (recuperadas o folios manuales), se resuelve el real orden->cajas.
