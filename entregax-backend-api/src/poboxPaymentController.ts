@@ -1516,7 +1516,7 @@ export const confirmPoboxCashPayment = async (req: AuthRequest, res: Response): 
 
         // Obtener el pago
         const paymentResult = await client.query(
-            `SELECT id, user_id, package_ids, amount, status, payment_reference 
+            `SELECT id, user_id, package_ids, amount, status, payment_reference, service_type
              FROM pobox_payments WHERE id = $1`,
             [paymentId]
         );
@@ -1608,8 +1608,16 @@ export const confirmPoboxCashPayment = async (req: AuthRequest, res: Response): 
                 else pkgIds.push(numId);
             }
         } else {
-            // Sin orden de asesor (pago PO Box creado por el cliente): ids son packages.
-            pkgIds = packageIds;
+            // Sin orden de asesor gemela: NO asumir 'packages'. Los ids COLISIONAN
+            // entre tablas, así que se enruta por el service_type de la propia orden
+            // (igual que hacen los demás caminos de pago: interno, crédito, wallet).
+            // Antes se asumía siempre packages y un pago en efectivo de una orden DHL
+            // marcaba cajas de OTRO cliente en packages (colisión) y dejaba la guía DHL
+            // real sin pagar — era justo el bug de UW-1852F351 (TKT-2026-3915, tarea 1134).
+            const st = String(payment.service_type || '').toUpperCase();
+            if (st === 'AA_DHL' || st === 'DHL') dhlIds = packageIds;
+            else if (st === 'SEA_CHN_MX' || st === 'MARITIME') marIds = packageIds;
+            else pkgIds = packageIds;
         }
 
         // DHL: el master agrupa varias cajas por secondary_tracking; marcar TODAS las
@@ -1654,9 +1662,11 @@ export const confirmPoboxCashPayment = async (req: AuthRequest, res: Response): 
                 `, [pkgId]);
             }
         }
-        // dhl_shipments: expandir a TODAS las cajas del envío (multicaja).
+        // dhl_shipments: expandir a TODAS las cajas del envío (multicaja). onlyUnpaid
+        // para no re-sellar una caja hermana ya pagada antes (ej. la "1 de 2" que
+        // salió el día previo): solo se marcan las pendientes de esta orden.
         if (dhlIds.length > 0) {
-            await markDhlGroupPaid(client, dhlIds).catch(() => {});
+            await markDhlGroupPaid(client, dhlIds, { onlyUnpaid: true }).catch(() => {});
         }
         // maritime_orders
         if (marIds.length > 0) {
