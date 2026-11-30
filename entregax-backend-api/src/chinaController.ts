@@ -2494,6 +2494,21 @@ export const pullFromMJCustomer = async (req: Request, res: Response): Promise<a
         const existe = await pool.query(
             `SELECT 1 FROM packages WHERE split_part(child_no,'-',1) = $1 LIMIT 1`, [fno]);
         if (existe.rows.length) {
+            // Chequeo barato en BD ANTES de volver a pedirle cajas a MOJIE: si la
+            // orden ya está completa (ninguna caja vacía y sin pagar), se sale al
+            // instante sin gastar la llamada. Solo se consulta MOJIE cuando de
+            // verdad falta algo por rellenar.
+            const faltan = await pool.query(
+                `SELECT 1 FROM packages
+                  WHERE split_part(child_no, '-', 1) = $1
+                    AND COALESCE(weight, 0) = 0 AND pkg_length IS NULL
+                    AND COALESCE(monto_pagado, 0) = 0
+                    AND COALESCE(client_paid, false) = false
+                    AND COALESCE(payment_status::text, '') <> 'paid'
+                  LIMIT 1`, [fno]);
+            if (!faltan.rows.length) {
+                return res.json({ success: true, data: [{ fno, packagesCreated: 0, packagesUpdated: 0, nota: 'ya estaba en el sistema' }] });
+            }
             const cajasExistente = await cajasDeOrden(orden.id);
             const rellenadas = await rellenarMedidasFaltantes(fno, cajasExistente, quien);
             return res.json({ success: true, data: [{
