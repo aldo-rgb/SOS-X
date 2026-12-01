@@ -858,14 +858,29 @@ export async function approveAirDraft(req: AuthRequest, res: Response) {
     }
 
     // === OBTENER RUTA AÉREA PARA PRECIO ===
-    // Intentar encontrar la ruta por destino (MEX, GDL, etc.)
+    // Intentar encontrar la ruta por destino (MEX, GDL, etc.).
+    //
+    // OJO: ninguna ruta activa tiene destino 'MEX' (son NLU/AIFA y MTY/express),
+    // asi que esta busqueda exacta regresaba NULL y toda caja aprobada por el
+    // packing-list quedaba sin ruta -> sin precio por kilo ni tipo de cambio
+    // (afectaba sobre todo a las guias LOGO, tarea 1154). Si el destino no
+    // empata, se cae a la MISMA ruta que usa el costeo de la API China: la
+    // primera activa que NO es la express (AIFA), que es con la que se cotiza.
     const destAirport = awb.destination || draft.destination_airport || 'MEX';
-    const routeRes = await client.query(`
-      SELECT id, code, name FROM air_routes 
+    let routeRes = await client.query(`
+      SELECT id, code, name FROM air_routes
       WHERE UPPER(destination_airport) = UPPER($1) AND is_active = true
+        AND code <> 'TDI-EXPRES'
       LIMIT 1
     `, [destAirport]);
-    
+    if (routeRes.rows.length === 0) {
+      routeRes = await client.query(`
+        SELECT id, code, name FROM air_routes
+         WHERE is_active = true AND code <> 'TDI-EXPRES'
+         ORDER BY id ASC LIMIT 1
+      `);
+    }
+
     const airRouteId = routeRes.rows.length > 0 ? routeRes.rows[0].id : null;
     console.log(`✈️ [AIR-APPROVE] Ruta encontrada: ${routeRes.rows[0]?.name || 'NINGUNA'} (ID: ${airRouteId})`);
 
