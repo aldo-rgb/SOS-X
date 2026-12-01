@@ -8700,8 +8700,18 @@ export const bulkAssignDelivery = async (req: Request, res: Response): Promise<a
 
         // If not found in packages, try maritime_orders
         if (!result.rowCount || result.rowCount === 0) {
+          // El cliente ve las guías con el id DESPLAZADO: marítimo +100000 y DHL
+          // +300000 (packageController ~4859), para que no choquen con los ids
+          // de `packages`. Aquí había que QUITAR el offset antes de buscar la
+          // fila real: sin esto, `WHERE id = 302245` nunca encontraba la guía
+          // DHL 2245 y NINGUNA guía DHL o marítima podía recibir instrucciones
+          // desde el portal (TKT-2026-4001). `packages` se busca con el id crudo
+          // a propósito (un id desplazado no existe ahí).
+          const pkgIdNum = Number(pkgId);
+          const maritimeRealId = (pkgIdNum >= 100000 && pkgIdNum < 300000) ? pkgIdNum - 100000 : pkgIdNum;
+          const dhlRealId = pkgIdNum >= 300000 ? pkgIdNum - 300000 : pkgIdNum;
           const maritimeResult = await client.query(`
-            UPDATE maritime_orders 
+            UPDATE maritime_orders
             SET delivery_address_id = $1,
                 national_carrier = $2,
                 delivery_instructions = $3,
@@ -8709,7 +8719,7 @@ export const bulkAssignDelivery = async (req: Request, res: Response): Promise<a
                 updated_at = CURRENT_TIMESTAMP
             WHERE id = $4 AND user_id = $5
             RETURNING id, COALESCE(summary_boxes, goods_num, 1) as boxes
-          `, [addrId, carrierService, notes || null, pkgId, ownerId, +(carrierCostPerBox * 1).toFixed(2)]);
+          `, [addrId, carrierService, notes || null, maritimeRealId, ownerId, +(carrierCostPerBox * 1).toFixed(2)]);
 
           if (maritimeResult.rowCount && maritimeResult.rowCount > 0) {
             // Recalcular con cajas reales
@@ -8717,7 +8727,7 @@ export const bulkAssignDelivery = async (req: Request, res: Response): Promise<a
             const mShip = +(carrierCostPerBox * mBoxes).toFixed(2);
             await client.query(
               `UPDATE maritime_orders SET national_shipping_cost = $1 WHERE id = $2`,
-              [mShip, pkgId]
+              [mShip, maritimeRealId]
             );
             updatedCount++;
             console.log(`🚢 Maritime order ${pkgId} (${mBoxes} cajas) → shipping=$${mShip}`);
@@ -8745,7 +8755,7 @@ export const bulkAssignDelivery = async (req: Request, res: Response): Promise<a
                   updated_at = CURRENT_TIMESTAMP
               WHERE id = $4 AND user_id = $5
               RETURNING id
-            `, [addrId, carrierService, dhlCost, pkgId, ownerId]);
+            `, [addrId, carrierService, dhlCost, dhlRealId, ownerId]);
             if (dhlResult.rowCount && dhlResult.rowCount > 0) {
               updatedCount++;
               console.log(`📦 DHL shipment ${pkgId} → shipping=$${dhlCost}`);
