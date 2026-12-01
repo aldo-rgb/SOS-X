@@ -435,22 +435,23 @@ export const receiveFromChina = async (req: Request, res: Response): Promise<any
                 }
             }
 
-            // 2️⃣ Si NO tiene tarifa custom y peso ≤15kg → aplicar Startup
+            // 2️⃣ Si NO tiene tarifa custom y cobrable ≤15kg → aplicar Startup
             //
-            // El tramo se mide con el peso REAL a proposito, igual que el cobro
-            // (tdiExpressController) y que el cotizador (tarea 809): si aqui se
-            // midiera con el cobrable, lo cotizado y lo facturado dejarian de
-            // empatar. El Start Up es un precio PLANO: el peso cobrable no entra
-            // en su cuenta, solo se guarda para que se vea en la cotizacion.
-            if (!hasCustomTariff && airRouteId && itemWeight > 0 && itemWeight <= 15) {
+            // El tramo se mide con el peso COBRABLE (el mayor entre real y
+            // volumetrico), igual que el cotizador y el resto del aereo (tarea
+            // 1167): una caja ligera pero voluminosa ocupa el avion y le toca
+            // el tramo de su volumen, no el del peso de bascula. Antes iba por
+            // peso real (tarea 809) y una caja de 4.8kg reales / 7.35 cobrables
+            // pagaba $150 cuando le tocaban $250.
+            if (!hasCustomTariff && airRouteId && pesoCobrable > 0 && pesoCobrable <= 15) {
                 const startupRes = await client.query(`
                     SELECT price_usd FROM air_startup_tiers
                     WHERE route_id = $1 AND is_active = true AND $2 >= min_weight AND $2 <= max_weight
                     LIMIT 1
-                `, [airRouteId, itemWeight]);
+                `, [airRouteId, pesoCobrable]);
                 if (startupRes.rows.length > 0) {
                     salePrice = parseFloat(startupRes.rows[0].price_usd);
-                    pricePerKg = itemWeight > 0 ? salePrice / itemWeight : 0;
+                    pricePerKg = pesoCobrable > 0 ? salePrice / pesoCobrable : 0;
                     isStartup = true;
                     tariffType = 'SU';
                 }
@@ -3258,16 +3259,16 @@ async function processCallbackPayload(
                     let isStartup = false;
                     
                     // Check Start Up tier (flat price by weight bracket, ≤15kg)
-                    // El tramo va por peso REAL, igual que el cobro y el cotizador.
-                    if (airRouteId && weight > 0 && weight <= 15) {
+                    // El tramo va por peso COBRABLE, igual que el cotizador (tarea 1167).
+                    if (airRouteId && pesoCobrable > 0 && pesoCobrable <= 15) {
                         const startupRes = await client.query(`
                             SELECT price_usd FROM air_startup_tiers
                             WHERE route_id = $1 AND is_active = true AND $2 >= min_weight AND $2 <= max_weight
                             LIMIT 1
-                        `, [airRouteId, weight]);
+                        `, [airRouteId, pesoCobrable]);
                         if (startupRes.rows.length > 0) {
                             salePrice = parseFloat(startupRes.rows[0].price_usd);
-                            pricePerKg = weight > 0 ? salePrice / weight : 0;
+                            pricePerKg = pesoCobrable > 0 ? salePrice / pesoCobrable : 0;
                             isStartup = true;
                             tariffType = 'SU';
                         }

@@ -1061,24 +1061,24 @@ export async function approveAirDraft(req: AuthRequest, res: Response) {
         // kilo neto: seis cajas de 3.9 kg salieron a $18.40/kg, $71.76 cada una,
         // en vez de los $150 del tramo (tarea 1082).
         //
-        // El tramo se mide con el peso REAL, igual que en los otros dos caminos
-        // y que el cotizador (tarea 809): si aqui se midiera distinto, lo
-        // cotizado y lo facturado dejarian de empatar. Un acuerdo de cliente
-        // manda sobre el Start Up, como ya pasa en la captura de China.
-        if (!isCustom && airRouteId && weight > 0 && weight <= 15) {
+        // El tramo se mide con el peso COBRABLE (mayor entre real y volumetrico),
+        // igual que en los otros caminos y que el cotizador (tarea 1167): una
+        // caja ligera pero voluminosa paga el tramo de su volumen. Un acuerdo de
+        // cliente manda sobre el Start Up, como ya pasa en la captura de China.
+        if (!isCustom && airRouteId && pesoCobrable > 0 && pesoCobrable <= 15) {
           const tramo = await client.query(
             `SELECT price_usd FROM air_startup_tiers
               WHERE route_id = $1 AND is_active = true
                 AND $2::numeric >= min_weight AND $2::numeric <= max_weight
               LIMIT 1`,
-            [airRouteId, weight],
+            [airRouteId, pesoCobrable],
           );
           const plano = parseFloat(tramo.rows[0]?.price_usd) || 0;
           if (plano > 0) {
             salePrice = plano;
             // Se guarda el equivalente por kilo nada mas para que la cotizacion
             // tenga que ensenar; el cobro es el precio plano.
-            precioPorKg = +(plano / weight).toFixed(4);
+            precioPorKg = pesoCobrable > 0 ? +(plano / pesoCobrable).toFixed(4) : 0;
             tariffType = 'SU';
           }
         }

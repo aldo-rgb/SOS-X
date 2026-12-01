@@ -147,16 +147,19 @@ export const quoteAirChina = async (req: Request, res: Response): Promise<any> =
         let appliedTariffType = String(tariffType || 'G').toUpperCase();
         let isCustomTariff = false;
 
-        if (realKg > 0 && realKg <= 15) {
+        // El tramo Start Up se mide con el peso COBRABLE (mayor entre real y
+        // volumetrico), igual que el cobro (tarea 1167): una caja ligera pero
+        // voluminosa paga el tramo de su volumen.
+        if (chargeableKg > 0 && chargeableKg <= 15) {
             const startupRes = await pool.query(
                 `SELECT price_usd FROM air_startup_tiers
                  WHERE route_id = $1 AND is_active = true AND $2 >= min_weight AND $2 <= max_weight
                  LIMIT 1`,
-                [airRouteId, realKg]
+                [airRouteId, chargeableKg]
             );
             if (startupRes.rows.length > 0) {
                 salePriceUsd = parseFloat(startupRes.rows[0].price_usd);
-                pricePerKg = realKg > 0 ? salePriceUsd / realKg : 0;
+                pricePerKg = chargeableKg > 0 ? salePriceUsd / chargeableKg : 0;
                 isStartup = true;
                 appliedTariffType = 'SU';
             }
