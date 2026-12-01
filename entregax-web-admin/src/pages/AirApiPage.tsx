@@ -63,6 +63,21 @@ import ImageIcon from '@mui/icons-material/Image';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3001';
 
+// Tipo de tarifa Air (la "L/g" que salia al final del codigo antes de CAJO)
+const TIPO_TARIFA_LABEL: Record<string, string> = {
+  L: 'Logo',
+  G: 'Genérico',
+  S: 'Sensible',
+  F: 'Frágil',
+  SU: 'Start Up',
+};
+const tipoTarifaChips = (codes?: string | null) =>
+  String(codes || '')
+    .split(',')
+    .map((c) => c.trim())
+    .filter(Boolean)
+    .map((c) => ({ code: c, label: TIPO_TARIFA_LABEL[c] || c }));
+
 interface ChinaReceipt {
   id: number;
   fno: string;
@@ -75,6 +90,7 @@ interface ChinaReceipt {
   evidence_urls: string[] | null;
   international_tracking: string | null;
   awb_international?: string | null;
+  air_tariff_types?: string | null;
   status: string;
   notes: string | null;
   created_at: string;
@@ -869,6 +885,7 @@ const AirApiPage: React.FC<Props> = ({ onBack }) => {
                   <TableCell align="right">Peso (kg)</TableCell>
                   <TableCell align="right">CBM</TableCell>
                   <TableCell>Guía Aérea</TableCell>
+                  <TableCell>Tipo</TableCell>
                   <TableCell>Estado</TableCell>
                   <TableCell align="center">Acciones</TableCell>
                 </TableRow>
@@ -876,13 +893,13 @@ const AirApiPage: React.FC<Props> = ({ onBack }) => {
               <TableBody>
                 {loading ? (
                   <TableRow>
-                    <TableCell colSpan={9} align="center" sx={{ py: 4 }}>
+                    <TableCell colSpan={10} align="center" sx={{ py: 4 }}>
                       <CircularProgress />
                     </TableCell>
                   </TableRow>
                 ) : receipts.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={9} align="center" sx={{ py: 4 }}>
+                    <TableCell colSpan={10} align="center" sx={{ py: 4 }}>
                       <Typography color="text.secondary">No hay recepciones</Typography>
                     </TableCell>
                   </TableRow>
@@ -909,7 +926,7 @@ const AirApiPage: React.FC<Props> = ({ onBack }) => {
                     if (filtered.length === 0) {
                       return (
                         <TableRow>
-                          <TableCell colSpan={9} align="center" sx={{ py: 4 }}>
+                          <TableCell colSpan={10} align="center" sx={{ py: 4 }}>
                             <Typography color="text.secondary">Sin resultados para “{clientSearch}”</Typography>
                           </TableCell>
                         </TableRow>
@@ -960,6 +977,26 @@ const AirApiPage: React.FC<Props> = ({ onBack }) => {
                         ) : (
                           <Typography fontSize="0.75rem" color="text.secondary">Pendiente</Typography>
                         )}
+                      </TableCell>
+                      <TableCell>
+                        {(() => {
+                          const tipos = tipoTarifaChips(receipt.air_tariff_types);
+                          return tipos.length > 0 ? (
+                            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
+                              {tipos.map((t) => (
+                                <Chip
+                                  key={t.code}
+                                  size="small"
+                                  label={t.label}
+                                  color={t.code === 'L' ? 'primary' : t.code === 'G' ? 'default' : 'warning'}
+                                  variant="outlined"
+                                />
+                              ))}
+                            </Box>
+                          ) : (
+                            <Typography fontSize="0.75rem" color="text.secondary">—</Typography>
+                          );
+                        })()}
                       </TableCell>
                       <TableCell>{getStatusChip(receipt.status)}</TableCell>
                       <TableCell align="center">

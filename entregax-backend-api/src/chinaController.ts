@@ -785,6 +785,13 @@ export const getChinaReceipts = async (req: Request, res: Response): Promise<any
                         LIMIT 1
                     )
                 ) as awb_international,
+                (
+                    SELECT string_agg(DISTINCT p.air_tariff_type, ',' ORDER BY p.air_tariff_type)
+                    FROM packages p
+                    WHERE p.china_receipt_id = cr.id
+                      AND p.air_tariff_type IS NOT NULL
+                      AND p.air_tariff_type <> ''
+                ) as air_tariff_types,
                 COALESCE(u.full_name, lc.full_name, 'Sin asignar') as client_name,
                 COALESCE(u.box_id, lc.box_id) as client_box_id,
                 CASE WHEN u.id IS NOT NULL THEN true ELSE false END as is_registered,
