@@ -2386,7 +2386,10 @@ async function rellenarMedidasFaltantes(
     }
 
     const vacios = await pool.query(
-        `SELECT id, child_no, tracking_internal
+        `SELECT id, child_no, tracking_internal,
+                COALESCE(national_shipping_cost, 0) AS national_shipping_cost,
+                COALESCE(gex_total_cost, 0) AS gex_total_cost,
+                COALESCE(assigned_cost_mxn, 0) AS assigned_cost_mxn
            FROM packages
           WHERE split_part(child_no, '-', 1) = $1
             AND COALESCE(weight, 0) = 0 AND pkg_length IS NULL
@@ -2422,6 +2425,17 @@ async function rellenarMedidasFaltantes(
 
         const singleCbm = Number(caja.singleCbm) > 0 ? Number(caja.singleCbm) : null;
         const dim = `${f.nuevo.largo}x${f.nuevo.ancho}x${f.nuevo.alto}`;
+        // Si la guía YA traía flete nacional asignado (el cliente puso
+        // instrucciones) cuando todavía no tenía aéreo, su `assigned_cost_mxn`
+        // se congeló en SOLO el flete y tapa el aéreo que ahora le ponemos: la
+        // orden cobraría nada más el flete y se perdería el vuelo (tarea 1151).
+        // Cuando detectamos ese caso —assigned_cost_mxn presente pero ≤ flete—,
+        // lo recalculamos al total: aéreo×TC + flete + GEX. Si venía en 0 no se
+        // toca: la cadena de saldo ya usa air_sale_price×TC.
+        const nationalMxn = Number(p.national_shipping_cost) || 0;
+        const gexMxn = Number(p.gex_total_cost) || 0;
+        const aereoMxn = (Number(f.nuevo.usd) || 0) * (Number(f.nuevo.tc) || 0);
+        const totalConFlete = +(aereoMxn + nationalMxn + gexMxn).toFixed(2);
         const upd = await pool.query(
             `UPDATE packages SET
                  weight = $2,
@@ -2436,6 +2450,11 @@ async function rellenarMedidasFaltantes(
                  air_price_per_kg = $9,
                  air_sale_price = $10,
                  air_tariff_type = COALESCE($11, air_tariff_type),
+                 assigned_cost_mxn = CASE
+                     WHEN COALESCE(assigned_cost_mxn, 0) > 0
+                      AND COALESCE(assigned_cost_mxn, 0) <= COALESCE(national_shipping_cost, 0) + 1
+                      AND $14 > 0
+                     THEN $14 ELSE assigned_cost_mxn END,
                  air_price_assigned_at = NOW(),
                  air_price_assigned_by = $12,
                  updated_at = NOW()
@@ -2449,7 +2468,7 @@ async function rellenarMedidasFaltantes(
                 p.id, f.nuevo.peso, f.nuevo.largo, f.nuevo.ancho, f.nuevo.alto,
                 f.nuevo.volumetrico > 0 ? f.nuevo.volumetrico : null,
                 singleCbm, f.nuevo.pesoCobrable, f.nuevo.porKg, f.nuevo.usd,
-                f.nuevo.tipo, quien, dim,
+                f.nuevo.tipo, quien, dim, totalConFlete,
             ],
         );
         if (!upd.rowCount) continue;
