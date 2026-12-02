@@ -7336,9 +7336,15 @@ app.post('/api/admin/dhl/costing/auto-assign', authenticateToken, requireMinLeve
 app.post('/api/admin/dhl/costing/mark-paid', authenticateToken, requireMinLevel(ROLES.DIRECTOR), markDhlCostPaid);
 app.get('/api/admin/dhl/costing/payment-batches', authenticateToken, requireMinLevel(ROLES.ADMIN), getDhlPaymentBatches);
 app.get('/api/admin/dhl/costing/profitability', authenticateToken, requireMinLevel(ROLES.DIRECTOR), getDhlProfitability);
-// Precios especiales por cliente
-app.get('/api/admin/dhl/client-pricing', authenticateToken, requireMinLevel(ROLES.ADMIN), getDhlClientPricing);
-app.put('/api/admin/dhl/client-pricing/:userId', authenticateToken, requireMinLevel(ROLES.ADMIN), updateDhlClientPricing);
+// Precios especiales por cliente.
+// Antes exigía rol >= ADMIN, lo que dejaba fuera a servicio a cliente aunque ya
+// vieran el panel de tarifas DHL (vive bajo el panel admin_mx_cedis). Ahora basta
+// con tener EDICIÓN de ese panel —igual que ver/editar lo demás del CEDIS MX—,
+// además de admin/director/super_admin (tarea 1164).
+const puedeEditarPreciosDhl = requirePanelPermissionOrRoles(
+  'admin_mx_cedis', [ROLES.SUPER_ADMIN, ROLES.ADMIN, ROLES.DIRECTOR], true);
+app.get('/api/admin/dhl/client-pricing', authenticateToken, puedeEditarPreciosDhl, getDhlClientPricing);
+app.put('/api/admin/dhl/client-pricing/:userId', authenticateToken, puedeEditarPreciosDhl, updateDhlClientPricing);
 // Operaciones de bodega
 app.get('/api/admin/dhl/shipments', authenticateToken, requireMinLevel(ROLES.WAREHOUSE_OPS), getDhlShipments);
 app.post('/api/admin/dhl/receive', authenticateToken, requireMinLevel(ROLES.WAREHOUSE_OPS), receiveDhlPackage);
