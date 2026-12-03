@@ -69,6 +69,7 @@ interface ClientPricing {
   box_id: string;
   dhl_standard_price: number;
   dhl_high_value_price: number;
+  dhl_medical_price: number | null;
   total_shipments: number;
 }
 
@@ -102,7 +103,7 @@ export default function DhlRatesPage() {
   
   // Form values
   const [editRateForm, setEditRateForm] = useState({ price_usd: 0, description: '', is_active: true });
-  const [editClientForm, setEditClientForm] = useState({ dhl_standard_price: 0, dhl_high_value_price: 0 });
+  const [editClientForm, setEditClientForm] = useState({ dhl_standard_price: 0, dhl_high_value_price: 0, dhl_medical_price: 0 });
 
   const fetchRates = useCallback(async () => {
     try {
@@ -171,7 +172,8 @@ export default function DhlRatesPage() {
     setSelectedClient(client);
     setEditClientForm({
       dhl_standard_price: client.dhl_standard_price,
-      dhl_high_value_price: client.dhl_high_value_price
+      dhl_high_value_price: client.dhl_high_value_price,
+      dhl_medical_price: client.dhl_medical_price ?? medicalRate
     });
     setEditClientDialog(true);
   };
@@ -194,6 +196,10 @@ export default function DhlRatesPage() {
   // Get default rates for comparison
   const standardRate = rates.find(r => r.rate_type === 'standard')?.price_usd || 145;
   const highValueRate = rates.find(r => r.rate_type === 'high_value')?.price_usd || 225;
+  const medicalRate = rates.find(r => r.rate_type === 'medical')?.price_usd || 300;
+  // El precio médico vive por cliente, pero las cuentas viejas aún lo traen en
+  // null; para comparar y mostrar se toma la tarifa base en ese caso.
+  const medOf = (c: ClientPricing) => (c.dhl_medical_price ?? medicalRate);
 
   return (
     <Box sx={{ p: 3 }}>
@@ -231,11 +237,20 @@ export default function DhlRatesPage() {
           </Card>
         </Grid>
         <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+          <Card sx={{ borderLeft: `4px solid #2e7d32` }}>
+            <CardContent>
+              <Typography variant="subtitle2" color="text.secondary">Tarifa Artículos Médicos</Typography>
+              <Typography variant="h5" fontWeight="bold">${medicalRate} USD</Typography>
+              <Typography variant="caption" color="text.secondary">Artículos médicos</Typography>
+            </CardContent>
+          </Card>
+        </Grid>
+        <Grid size={{ xs: 12, sm: 6, md: 3 }}>
           <Card>
             <CardContent>
               <Typography variant="subtitle2" color="text.secondary">Clientes con Precio Especial</Typography>
               <Typography variant="h5" fontWeight="bold">
-                {clients.filter(c => c.dhl_standard_price !== standardRate || c.dhl_high_value_price !== highValueRate).length}
+                {clients.filter(c => c.dhl_standard_price !== standardRate || c.dhl_high_value_price !== highValueRate || medOf(c) !== medicalRate).length}
               </Typography>
               <Typography variant="caption" color="text.secondary">Con tarifa preferencial</Typography>
             </CardContent>
@@ -368,14 +383,16 @@ export default function DhlRatesPage() {
                     <TableCell>Box ID</TableCell>
                     <TableCell align="right">Standard (USD)</TableCell>
                     <TableCell align="right">High Value (USD)</TableCell>
+                    <TableCell align="right">Médicos (USD)</TableCell>
                     <TableCell align="center">Envíos</TableCell>
                     <TableCell align="center">Acciones</TableCell>
                   </TableRow>
                 </TableHead>
                 <TableBody>
                   {clients.map((client) => {
-                    const hasSpecialPrice = client.dhl_standard_price !== standardRate || 
-                                           client.dhl_high_value_price !== highValueRate;
+                    const hasSpecialPrice = client.dhl_standard_price !== standardRate ||
+                                           client.dhl_high_value_price !== highValueRate ||
+                                           medOf(client) !== medicalRate;
                     return (
                       <TableRow key={client.id} hover>
                         <TableCell>
@@ -422,9 +439,22 @@ export default function DhlRatesPage() {
                             </Typography>
                           )}
                         </TableCell>
+                        <TableCell align="right">
+                          <Typography
+                            fontWeight="bold"
+                            color={medOf(client) !== medicalRate ? DHL_COLOR : 'inherit'}
+                          >
+                            ${medOf(client)}
+                          </Typography>
+                          {medOf(client) !== medicalRate && (
+                            <Typography variant="caption" color="text.secondary">
+                              (Base: ${medicalRate})
+                            </Typography>
+                          )}
+                        </TableCell>
                         <TableCell align="center">
-                          <Chip 
-                            label={client.total_shipments} 
+                          <Chip
+                            label={client.total_shipments}
                             size="small"
                             color={client.total_shipments > 0 ? 'primary' : 'default'}
                           />
@@ -508,9 +538,9 @@ export default function DhlRatesPage() {
         </DialogTitle>
         <DialogContent sx={{ pt: 3, mt: 2 }}>
           <Alert severity="info" sx={{ mb: 3 }}>
-            Tarifas base: Standard ${standardRate} USD / High Value ${highValueRate} USD
+            Tarifas base: Standard ${standardRate} USD / High Value ${highValueRate} USD / Médicos ${medicalRate} USD
           </Alert>
-          
+
           <TextField
             fullWidth
             label="Precio Standard (USD)"
@@ -533,16 +563,29 @@ export default function DhlRatesPage() {
               startAdornment: <InputAdornment position="start">$</InputAdornment>
             }}
             helperText="Sensibles"
+            sx={{ mb: 3 }}
           />
-          
+          <TextField
+            fullWidth
+            label="Precio Artículos Médicos (USD)"
+            type="number"
+            value={editClientForm.dhl_medical_price}
+            onChange={(e) => setEditClientForm({ ...editClientForm, dhl_medical_price: parseFloat(e.target.value) })}
+            InputProps={{
+              startAdornment: <InputAdornment position="start">$</InputAdornment>
+            }}
+            helperText="Artículos médicos"
+          />
+
           <Divider sx={{ my: 2 }} />
-          
+
           <Box sx={{ display: 'flex', justifyContent: 'space-between' }}>
-            <Button 
-              size="small" 
-              onClick={() => setEditClientForm({ 
-                dhl_standard_price: standardRate, 
-                dhl_high_value_price: highValueRate 
+            <Button
+              size="small"
+              onClick={() => setEditClientForm({
+                dhl_standard_price: standardRate,
+                dhl_high_value_price: highValueRate,
+                dhl_medical_price: medicalRate
               })}
             >
               Restaurar tarifas base

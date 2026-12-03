@@ -76,6 +76,11 @@ const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3001';
 // Colors
 const DHL_COLOR = '#D40511';
 const DHL_YELLOW = '#FFCC00';
+const DHL_GREEN = '#2e7d32';   // Artículos médicos (tarea 1164)
+// Etiqueta/color del tipo de producto DHL (General / Específica / Artículos médicos).
+const dhlTypeLabel = (t?: string) => (t === 'high_value' ? 'Específica' : t === 'medical' ? 'Artículos médicos' : 'General');
+const dhlTypeBg = (t?: string) => (t === 'high_value' ? DHL_YELLOW : t === 'medical' ? DHL_GREEN : DHL_COLOR);
+const dhlTypeFg = (t?: string) => (t === 'high_value' ? 'black' : 'white');
 
 interface DhlShipment {
   id: number;
@@ -84,7 +89,7 @@ interface DhlShipment {
   client_name: string;
   client_email: string;
   client_box_id: string;
-  product_type: 'standard' | 'high_value';
+  product_type: 'standard' | 'high_value' | 'medical';
   description: string;
   weight_kg: number;
   length_cm: number;
@@ -227,7 +232,7 @@ export default function DhlOperationsPage({ onBack, autoOpenRecibir }: { onBack?
 
   // Editar tipo de producto (con PIN de supervisor)
   const [editTypeDialog, setEditTypeDialog] = useState<{ open: boolean; shipment: DhlShipment | null }>({ open: false, shipment: null });
-  const [editTypeValue, setEditTypeValue] = useState<'standard' | 'high_value'>('standard');
+  const [editTypeValue, setEditTypeValue] = useState<'standard' | 'high_value' | 'medical'>('standard');
   const [editTypePin, setEditTypePin] = useState('');
   const [editTypeCrearPin, setEditTypeCrearPin] = useState(false);
   const [editTypeError, setEditTypeError] = useState('');
@@ -824,11 +829,11 @@ export default function DhlOperationsPage({ onBack, autoOpenRecibir }: { onBack?
                     </TableCell>
                     <TableCell>
                       <Chip 
-                        label={shipment.product_type === 'standard' ? 'General' : 'Específica'}
+                        label={dhlTypeLabel(shipment.product_type)}
                         size="small"
                         sx={{ 
-                          bgcolor: shipment.product_type === 'standard' ? DHL_COLOR : DHL_YELLOW,
-                          color: shipment.product_type === 'standard' ? 'white' : 'black',
+                          bgcolor: dhlTypeBg(shipment.product_type),
+                          color: dhlTypeFg(shipment.product_type),
                           fontWeight: 'bold'
                         }}
                       />
@@ -1175,7 +1180,7 @@ export default function DhlOperationsPage({ onBack, autoOpenRecibir }: { onBack?
               <Alert severity="info" sx={{ mb: 2 }}>
                 <strong>Tracking:</strong> {selectedShipment.inbound_tracking}<br />
                 <strong>Cliente:</strong> {selectedShipment.client_name} ({selectedShipment.client_box_id})<br />
-                <strong>Tipo:</strong> {selectedShipment.product_type === 'standard' ? 'General' : 'Específica'}
+                <strong>Tipo:</strong> {dhlTypeLabel(selectedShipment.product_type)}
               </Alert>
 
               {!quoteResult && (
@@ -1328,10 +1333,10 @@ export default function DhlOperationsPage({ onBack, autoOpenRecibir }: { onBack?
               <Grid size={{ xs: 12, md: 6 }}>
                 <Typography variant="subtitle2" color="text.secondary">Tipo de Producto</Typography>
                 <Chip 
-                  label={selectedShipment.product_type === 'standard' ? 'General' : 'Específica'}
+                  label={dhlTypeLabel(selectedShipment.product_type)}
                   sx={{ 
-                    bgcolor: selectedShipment.product_type === 'standard' ? DHL_COLOR : DHL_YELLOW,
-                    color: selectedShipment.product_type === 'standard' ? 'white' : 'black',
+                    bgcolor: dhlTypeBg(selectedShipment.product_type),
+                    color: dhlTypeFg(selectedShipment.product_type),
                     fontWeight: 'bold'
                   }}
                 />
@@ -1423,10 +1428,11 @@ export default function DhlOperationsPage({ onBack, autoOpenRecibir }: { onBack?
             <Select
               value={editTypeValue}
               label="Tipo de producto"
-              onChange={(e) => setEditTypeValue(e.target.value as 'standard' | 'high_value')}
+              onChange={(e) => setEditTypeValue(e.target.value as 'standard' | 'high_value' | 'medical')}
             >
               <MenuItem value="standard">General</MenuItem>
               <MenuItem value="high_value">Específica</MenuItem>
+              <MenuItem value="medical">Artículos médicos</MenuItem>
             </Select>
           </FormControl>
           <TextField
@@ -1512,10 +1518,10 @@ export default function DhlOperationsPage({ onBack, autoOpenRecibir }: { onBack?
           </Alert>
           <Typography variant="body2" sx={{ mb: 1 }}>
             <strong>Cambio:</strong>{' '}
-            {typeUpdatedDialog.oldType === 'high_value' ? 'Específica' : 'General'}
+            {dhlTypeLabel(typeUpdatedDialog.oldType)}
             {' → '}
             <span style={{ color: DHL_COLOR, fontWeight: 'bold' }}>
-              {typeUpdatedDialog.newType === 'high_value' ? 'Específica' : 'General'}
+              {dhlTypeLabel(typeUpdatedDialog.newType)}
             </span>
           </Typography>
           <Typography variant="body2">

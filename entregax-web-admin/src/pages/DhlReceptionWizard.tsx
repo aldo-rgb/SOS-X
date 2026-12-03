@@ -35,6 +35,7 @@ import {
   QrCodeScanner as ScanIcon,
   Inventory2 as ClothingIcon,
   VerifiedUser as PartsIcon,
+  MedicalServices as MedicalIcon,
   Scale as ScaleIcon,
   CameraAlt as CameraIcon,
   CheckCircle as CheckIcon,
@@ -56,15 +57,18 @@ const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3001';
 // DHL Colors
 const DHL_RED = '#D40511';
 const DHL_YELLOW = '#FFCC00';
+const DHL_GREEN = '#2e7d32';   // Artículos médicos (tarea 1164)
 
 // Códigos QR/barcode para etiquetas de clasificación (escaneables con pistola)
 const SCAN_CODE_STANDARD = 'DHL-GENERAL';
 const SCAN_CODE_HIGH_VALUE = 'DHL-ESPECIFICA';
+const SCAN_CODE_MEDICAL = 'DHL-MEDICA';
 // Normaliza el codigo escaneado quitando cualquier caracter no alfanumerico
 // (algunos scanners con layout en espanol mandan ' o ¿ en lugar de -, o agregan espacios).
 const normalizeScanCode = (raw: string) => (raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 const SCAN_CODE_STANDARD_N = normalizeScanCode(SCAN_CODE_STANDARD);
 const SCAN_CODE_HIGH_VALUE_N = normalizeScanCode(SCAN_CODE_HIGH_VALUE);
+const SCAN_CODE_MEDICAL_N = normalizeScanCode(SCAN_CODE_MEDICAL);
 
 // Genera PDF 4×6 con dos etiquetas de clasificación (una por hoja)
 function printClassifyLabels() {
@@ -73,6 +77,7 @@ function printClassifyLabels() {
   const labels: { code: string; title: string; subtitle: string; color: string }[] = [
     { code: SCAN_CODE_STANDARD,   title: 'General',   subtitle: 'Carga General',   color: '#D40511' },
     { code: SCAN_CODE_HIGH_VALUE, title: 'Específica', subtitle: 'Carga Específica', color: '#ff9800' },
+    { code: SCAN_CODE_MEDICAL,    title: 'Artículos médicos', subtitle: 'Carga Médica', color: '#2e7d32' },
   ];
 
   labels.forEach((lbl, idx) => {
@@ -184,7 +189,7 @@ export default function DhlReceptionWizard({ open, onClose, onSuccess, superviso
   // Guía con proceso especial: el aviso sale al escanear, antes de capturar (tarea 573).
   const [prealertaAviso, setPrealertaAviso] = useState<string | null>(null);
   const [checkingDuplicate, setCheckingDuplicate] = useState(false);
-  const [productType, setProductType] = useState<'standard' | 'high_value' | null>(null);
+  const [productType, setProductType] = useState<'standard' | 'high_value' | 'medical' | null>(null);
   const [weight, setWeight] = useState<number>(0);
   const [dimensions, setDimensions] = useState({ length: 0, width: 0, height: 0 });
   
@@ -345,6 +350,7 @@ export default function DhlReceptionWizard({ open, onClose, onSuccess, superviso
         classifyBufferRef.current = '';
         if (code === SCAN_CODE_STANDARD_N) handleSelectProductType('standard');
         else if (code === SCAN_CODE_HIGH_VALUE_N) handleSelectProductType('high_value');
+        else if (code === SCAN_CODE_MEDICAL_N) handleSelectProductType('medical');
         return;
       }
       if (e.key.length === 1) {
@@ -500,7 +506,7 @@ export default function DhlReceptionWizard({ open, onClose, onSuccess, superviso
       // línea: en la orden UW-84444F3F apareció una línea que solo decía
       // "DHL-ESPECIFICA" por $4,158.20, el asesor no supo de quién era y la
       // reportó como guía de otro cliente. Era de él (tarea 687).
-      if (value === SCAN_CODE_STANDARD_N || value === SCAN_CODE_HIGH_VALUE_N) {
+      if (value === SCAN_CODE_STANDARD_N || value === SCAN_CODE_HIGH_VALUE_N || value === SCAN_CODE_MEDICAL_N) {
         setTracking2Warning('Esa es la etiqueta de clasificación, no una guía. Escanea el número corto master de la guía (Ej: 9650623485).');
         playErrorBeep();
         setTimeout(() => {
@@ -573,7 +579,7 @@ export default function DhlReceptionWizard({ open, onClose, onSuccess, superviso
   };
 
   // ===== STEP 2: CLASSIFICATION =====
-  const handleSelectProductType = (type: 'standard' | 'high_value') => {
+  const handleSelectProductType = (type: 'standard' | 'high_value' | 'medical') => {
     setProductType(type);
     playSuccessBeep();
     // Damos tiempo a que el operador vea la card marcada antes de avanzar
@@ -590,6 +596,9 @@ export default function DhlReceptionWizard({ open, onClose, onSuccess, superviso
     } else if (raw === SCAN_CODE_HIGH_VALUE_N) {
       e.target.value = '';
       handleSelectProductType('high_value');
+    } else if (raw === SCAN_CODE_MEDICAL_N) {
+      e.target.value = '';
+      handleSelectProductType('medical');
     }
     // any other scan: ignore and keep waiting
   };
@@ -773,7 +782,7 @@ export default function DhlReceptionWizard({ open, onClose, onSuccess, superviso
           length_cm: dimensions.length || 30,
           width_cm: dimensions.width || 20,
           height_cm: dimensions.height || 15,
-          description: productType === 'standard' ? 'General' : 'Específica'
+          description: productType === 'standard' ? 'General' : productType === 'medical' ? 'Artículos médicos' : 'Específica'
         },
         { headers: { Authorization: `Bearer ${token}` } }
       );
@@ -1242,6 +1251,38 @@ export default function DhlReceptionWizard({ open, onClose, onSuccess, superviso
                   <Typography variant="h5" fontWeight="bold">Específica</Typography>
                   <Typography variant="body2" color="text.secondary">Carga Específica</Typography>
                 </Paper>
+
+                {/* ARTÍCULOS MÉDICOS */}
+                <Paper
+                  onClick={() => handleSelectProductType('medical')}
+                  sx={{
+                    p: 4,
+                    cursor: 'pointer',
+                    borderRadius: 4,
+                    width: 220,
+                    textAlign: 'center',
+                    position: 'relative',
+                    transition: 'all 0.25s ease',
+                    border: productType === 'medical' ? `4px solid ${DHL_GREEN}` : '4px solid transparent',
+                    bgcolor: productType === 'medical' ? '#f1f8f2' : '#f5f5f5',
+                    transform: productType === 'medical' ? 'scale(1.06)' : 'scale(1)',
+                    boxShadow: productType === 'medical' ? `0 8px 24px rgba(46,125,50,0.4)` : 1,
+                    '&:hover': { transform: 'scale(1.05)', boxShadow: 6 }
+                  }}
+                >
+                  {productType === 'medical' && (
+                    <Box sx={{
+                      position: 'absolute', top: 8, right: 8,
+                      width: 32, height: 32, borderRadius: '50%',
+                      bgcolor: DHL_GREEN, color: '#fff',
+                      display: 'flex', alignItems: 'center', justifyContent: 'center',
+                      fontWeight: 'bold', fontSize: 20, boxShadow: 2,
+                    }}>✓</Box>
+                  )}
+                  <MedicalIcon sx={{ fontSize: 80, color: DHL_GREEN, mb: 2 }} />
+                  <Typography variant="h5" fontWeight="bold">Artículos médicos</Typography>
+                  <Typography variant="body2" color="text.secondary">Carga Médica</Typography>
+                </Paper>
               </Box>
             </Box>
           </Fade>
@@ -1646,7 +1687,7 @@ export default function DhlReceptionWizard({ open, onClose, onSuccess, superviso
             <Box>
               <Typography variant="caption" sx={{ color: 'grey.500', display: 'block', lineHeight: 1 }}>Tipo</Typography>
               <Typography fontWeight="bold" sx={{ fontSize: '0.85rem' }}>
-                {productType === 'standard' ? '👕 Standard' : '⚙️ Específica'}
+                {productType === 'standard' ? '👕 Standard' : productType === 'medical' ? '🏥 Artículos médicos' : '⚙️ Específica'}
               </Typography>
             </Box>
           )}

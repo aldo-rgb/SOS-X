@@ -205,7 +205,7 @@ export default function CarteraVencidaPage() {
   const [loadingResumen, setLoadingResumen] = useState(false);
   // Cambiar tipo de producto DHL desde el detalle (requiere PIN de supervisor)
   const [ptOpen, setPtOpen] = useState(false);
-  const [ptValue, setPtValue] = useState<'standard' | 'high_value'>('standard');
+  const [ptValue, setPtValue] = useState<'standard' | 'high_value' | 'medical'>('standard');
   const [ptPin, setPtPin] = useState('');
   const [ptCrearPin, setPtCrearPin] = useState(false);
   const [ptLoading, setPtLoading] = useState(false);
@@ -1754,8 +1754,8 @@ export default function CarteraVencidaPage() {
                       <Typography variant="subtitle2" fontWeight={600}>Tipo de producto</Typography>
                       <Chip
                         size="small"
-                        label={(resumenGuia.guia?.product_type === 'high_value') ? 'Específica' : 'General'}
-                        color={(resumenGuia.guia?.product_type === 'high_value') ? 'warning' : 'default'}
+                        label={resumenGuia.guia?.product_type === 'high_value' ? 'Específica' : resumenGuia.guia?.product_type === 'medical' ? 'Artículos médicos' : 'General'}
+                        color={resumenGuia.guia?.product_type === 'high_value' ? 'warning' : resumenGuia.guia?.product_type === 'medical' ? 'success' : 'default'}
                       />
                     </Box>
                     {!ptOpen && (
@@ -1763,7 +1763,7 @@ export default function CarteraVencidaPage() {
                         size="small"
                         variant="outlined"
                         onClick={() => {
-                          setPtValue((resumenGuia.guia?.product_type === 'high_value') ? 'high_value' : 'standard');
+                          setPtValue(resumenGuia.guia?.product_type === 'high_value' ? 'high_value' : resumenGuia.guia?.product_type === 'medical' ? 'medical' : 'standard');
                           setPtPin('');
                           setPtOpen(true);
                           if (resumenGuia.guia?.id) loadPtHistory(resumenGuia.guia.id);
@@ -1777,9 +1777,10 @@ export default function CarteraVencidaPage() {
                     <Box sx={{ mt: 1.5, display: 'flex', flexDirection: 'column', gap: 1.5 }}>
                       <FormControl size="small" fullWidth>
                         <InputLabel>Tipo de producto</InputLabel>
-                        <Select value={ptValue} label="Tipo de producto" onChange={(e) => setPtValue(e.target.value as 'standard' | 'high_value')}>
+                        <Select value={ptValue} label="Tipo de producto" onChange={(e) => setPtValue(e.target.value as 'standard' | 'high_value' | 'medical')}>
                           <MenuItem value="standard">General</MenuItem>
                           <MenuItem value="high_value">Específica</MenuItem>
+                          <MenuItem value="medical">Artículos médicos</MenuItem>
                         </Select>
                       </FormControl>
                       <TextField size="small" type="password" label="PIN de Supervisor" value={ptPin} onChange={(e) => setPtPin(e.target.value)} helperText="Requiere tu PIN de supervisor. El precio se recalcula si la guía no está pagada." />
@@ -1802,7 +1803,7 @@ export default function CarteraVencidaPage() {
                       <Typography variant="caption" color="text.secondary" fontWeight={600}>Historial de cambios</Typography>
                       {ptHistory.map((h) => (
                         <Typography key={h.id} variant="caption" sx={{ display: 'block', color: 'text.secondary' }}>
-                          {new Date(h.created_at).toLocaleString('es-MX', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })} · {h.old_type === 'high_value' ? 'Específica' : 'General'} → {h.new_type === 'high_value' ? 'Específica' : 'General'}
+                          {new Date(h.created_at).toLocaleString('es-MX', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })} · {h.old_type === 'high_value' ? 'Específica' : h.old_type === 'medical' ? 'Artículos médicos' : 'General'} → {h.new_type === 'high_value' ? 'Específica' : h.new_type === 'medical' ? 'Artículos médicos' : 'General'}
                           {h.price_recalculated && h.new_total_mxn != null ? ` · $${Number(h.new_total_mxn).toLocaleString('en-US', { minimumFractionDigits: 2 })}` : ''} · {h.supervisor_name || 'supervisor'}
                         </Typography>
                       ))}

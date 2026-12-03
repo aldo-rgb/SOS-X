@@ -235,6 +235,7 @@ export const getDhlCosting = async (req: Request, res: Response) => {
         SUM(COALESCE(ds.assigned_cost_usd, 0)) as total_cost_usd,
         COUNT(CASE WHEN ds.cost_rate_type = 'standard' THEN 1 END) as standard_count,
         COUNT(CASE WHEN ds.cost_rate_type = 'high_value' THEN 1 END) as high_value_count,
+        COUNT(CASE WHEN ds.cost_rate_type = 'medical' THEN 1 END) as medical_count,
         COUNT(CASE WHEN ds.cost_payment_status = 'paid' THEN 1 END) as paid_count,
         COUNT(CASE WHEN (ds.cost_payment_status = 'pending' OR ds.cost_payment_status IS NULL) AND ds.assigned_cost_usd IS NOT NULL THEN 1 END) as unpaid_count,
         SUM(CASE WHEN ds.cost_payment_status = 'paid' THEN COALESCE(ds.assigned_cost_usd, 0) ELSE 0 END) as total_paid,
@@ -569,12 +570,24 @@ export const autoAssignDhlCosts = async (req: Request, res: Response) => {
       RETURNING id
     `, [rates['high_value'] || 0, userId]);
 
+    const medicalResult = await pool.query(`
+      UPDATE dhl_shipments
+      SET assigned_cost_usd = $1,
+          cost_rate_type = 'medical',
+          cost_assigned_at = NOW(),
+          cost_assigned_by = $2
+      WHERE assigned_cost_usd IS NULL
+        AND product_type = 'medical'
+      RETURNING id
+    `, [rates['medical'] || 0, userId]);
+
     res.json({
       success: true,
       message: 'Costos auto-asignados',
       standardUpdated: standardResult.rows.length,
       highValueUpdated: highValueResult.rows.length,
-      totalUpdated: standardResult.rows.length + highValueResult.rows.length
+      medicalUpdated: medicalResult.rows.length,
+      totalUpdated: standardResult.rows.length + highValueResult.rows.length + medicalResult.rows.length
     });
   } catch (error) {
     console.error('Error auto-asignando costos DHL:', error);
@@ -599,6 +612,7 @@ export const getClientPricing = async (req: Request, res: Response) => {
         u.box_id,
         u.dhl_standard_price,
         u.dhl_high_value_price,
+        u.dhl_medical_price,
         (SELECT COUNT(*) FROM dhl_shipments WHERE user_id = u.id) as total_shipments
       FROM users u
       WHERE u.role = 'client'
@@ -624,15 +638,16 @@ export const getClientPricing = async (req: Request, res: Response) => {
 export const updateClientPricing = async (req: Request, res: Response) => {
   try {
     const { userId } = req.params;
-    const { dhl_standard_price, dhl_high_value_price } = req.body;
+    const { dhl_standard_price, dhl_high_value_price, dhl_medical_price } = req.body;
 
     const result = await pool.query(`
-      UPDATE users 
+      UPDATE users
       SET dhl_standard_price = COALESCE($1, dhl_standard_price),
-          dhl_high_value_price = COALESCE($2, dhl_high_value_price)
-      WHERE id = $3
-      RETURNING id, full_name, email, box_id, dhl_standard_price, dhl_high_value_price
-    `, [dhl_standard_price, dhl_high_value_price, userId]);
+          dhl_high_value_price = COALESCE($2, dhl_high_value_price),
+          dhl_medical_price = COALESCE($3, dhl_medical_price)
+      WHERE id = $4
+      RETURNING id, full_name, email, box_id, dhl_standard_price, dhl_high_value_price, dhl_medical_price
+    `, [dhl_standard_price, dhl_high_value_price, dhl_medical_price, userId]);
 
     if (result.rows.length === 0) {
       return res.status(404).json({ error: 'Usuario no encontrado' });
@@ -857,23 +872,35 @@ export const receiveDhlPackage = async (req: Request, res: Response) => {
     // el precio por defecto del sistema (mismos defaults que una cuenta nueva).
     const DEFAULT_DHL_STANDARD = 145;
     const DEFAULT_DHL_HIGH_VALUE = 225;
-    let pricing: { dhl_standard_price: any; dhl_high_value_price: any } = {
+    const DEFAULT_DHL_MEDICAL = 300;   // Artículos médicos (tarea 1164)
+    let pricing: { dhl_standard_price: any; dhl_high_value_price: any; dhl_medical_price: any } = {
       dhl_standard_price: DEFAULT_DHL_STANDARD,
       dhl_high_value_price: DEFAULT_DHL_HIGH_VALUE,
+      dhl_medical_price: DEFAULT_DHL_MEDICAL,
     };
     if (userId) {
       const userPricing = await pool.query(
-        'SELECT dhl_standard_price, dhl_high_value_price FROM users WHERE id = $1',
+        'SELECT dhl_standard_price, dhl_high_value_price, dhl_medical_price FROM users WHERE id = $1',
         [userId]
       );
-      if (userPricing.rows[0]) pricing = userPricing.rows[0];
+      if (userPricing.rows[0]) {
+        const up = userPricing.rows[0];
+        pricing = {
+          dhl_standard_price: up.dhl_standard_price ?? DEFAULT_DHL_STANDARD,
+          dhl_high_value_price: up.dhl_high_value_price ?? DEFAULT_DHL_HIGH_VALUE,
+          // Si el cliente aún no tiene precio médico propio, cae al default del sistema.
+          dhl_medical_price: up.dhl_medical_price ?? DEFAULT_DHL_MEDICAL,
+        };
+      }
     }
 
     // Determinar precio según tipo de producto
     const priceType = product_type || 'standard';
     const importCostUsd = priceType === 'high_value'
       ? parseFloat(pricing.dhl_high_value_price)
-      : parseFloat(pricing.dhl_standard_price);
+      : priceType === 'medical'
+        ? parseFloat(pricing.dhl_medical_price)
+        : parseFloat(pricing.dhl_standard_price);
 
     // Obtener tipo de cambio live, mismo orden que el dashboard web:
     // 1) tipo_cambio_final de exchange_rate_config para dhl_monterrey
@@ -1822,7 +1849,7 @@ export const cambiarSuiteDhlShipment = async (req: Request, res: Response) => {
 // CAMBIAR TIPO DE PRODUCTO (requiere PIN de supervisor)
 // =========================================
 // PATCH /api/admin/dhl/shipments/:id/product-type
-// body: { product_type: 'standard' | 'high_value', supervisor_pin: string }
+// body: { product_type: 'standard' | 'high_value' | 'medical', supervisor_pin: string }
 export const updateDhlShipmentProductType = async (req: Request, res: Response) => {
   const id = Number(req.params.id);
   const { product_type, supervisor_pin } = req.body || {};
@@ -1831,8 +1858,8 @@ export const updateDhlShipmentProductType = async (req: Request, res: Response) 
   if (!Number.isFinite(id) || id <= 0) {
     return res.status(400).json({ error: 'ID invalido' });
   }
-  if (!['standard', 'high_value'].includes(product_type)) {
-    return res.status(400).json({ error: 'product_type debe ser standard o high_value' });
+  if (!['standard', 'high_value', 'medical'].includes(product_type)) {
+    return res.status(400).json({ error: 'product_type debe ser standard, high_value o medical' });
   }
   if (!supervisor_pin || String(supervisor_pin).trim().length < 4) {
     return res.status(400).json({ error: 'PIN de supervisor requerido' });
@@ -1880,7 +1907,7 @@ export const updateDhlShipmentProductType = async (req: Request, res: Response) 
               ds.import_cost_usd, ds.import_cost_mxn, ds.total_cost_mxn,
               ds.paid_at, ds.monto_pagado,
               u.full_name AS client_name, u.box_id AS client_box_id,
-              u.dhl_standard_price, u.dhl_high_value_price
+              u.dhl_standard_price, u.dhl_high_value_price, u.dhl_medical_price
        FROM dhl_shipments ds
        LEFT JOIN users u ON u.id = ds.user_id
        WHERE ds.id = $1`,
@@ -1906,7 +1933,10 @@ export const updateDhlShipmentProductType = async (req: Request, res: Response) 
     //    total = eso + costo nacional. Las pagadas conservan su precio.
     const tariffStd = before.dhl_standard_price != null ? Number(before.dhl_standard_price) : 145;
     const tariffHv = before.dhl_high_value_price != null ? Number(before.dhl_high_value_price) : 225;
-    const newUsd = product_type === 'high_value' ? tariffHv : tariffStd;
+    const tariffMed = before.dhl_medical_price != null ? Number(before.dhl_medical_price) : 300;
+    const newUsd = product_type === 'high_value' ? tariffHv
+      : product_type === 'medical' ? tariffMed
+      : tariffStd;
     const isPaid = before.paid_at != null || Number(before.monto_pagado || 0) > 0;
     const tc = Number(before.exchange_rate || 0);
     const tax = Number(before.import_tax_mxn || 0);
@@ -1977,7 +2007,7 @@ export const updateDhlShipmentProductType = async (req: Request, res: Response) 
     } catch (_) { /* tabla puede no existir */ }
 
     // 5) Notificar a director / admin / super_admin
-    const labelOf = (t: string) => (t === 'high_value' ? 'Especifica' : 'General');
+    const labelOf = (t: string) => (t === 'high_value' ? 'Especifica' : t === 'medical' ? 'Articulos medicos' : 'General');
     const title = 'Tipo de producto DHL actualizado';
     const message =
       `Guia ${before.inbound_tracking} (${before.client_name || 'sin cliente'} - ${before.client_box_id || '-'}) ` +
