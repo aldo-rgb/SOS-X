@@ -1685,6 +1685,32 @@ export default function DashboardClient() {
       setLoadingServiceCredits(false);
     }
   };
+
+  // Abonar el saldo a favor del monedero a una línea de crédito usada (tarea 1162).
+  // Antes solo existía en la app del cliente y en el panel del asesor; el portal
+  // web solo mostraba la deuda sin dejar liquidarla. Reusa el mismo endpoint.
+  const [pagoCreditoServicio, setPagoCreditoServicio] = useState('');
+  const [pagoCreditoMonto, setPagoCreditoMonto] = useState('');
+  const [pagandoCredito, setPagandoCredito] = useState(false);
+  const aplicarPagoCreditoCliente = async () => {
+    const monto = Number(pagoCreditoMonto);
+    const saldo = Number(walletStatus?.wallet_balance || 0);
+    if (!pagoCreditoServicio) { setSnackbar({ open: true, severity: 'warning', message: 'Elige a qué línea abonar' }); return; }
+    if (!Number.isFinite(monto) || monto <= 0) { setSnackbar({ open: true, severity: 'warning', message: 'Escribe un monto válido' }); return; }
+    if (monto > saldo) { setSnackbar({ open: true, severity: 'warning', message: 'El monto excede tu saldo a favor' }); return; }
+    setPagandoCredito(true);
+    try {
+      const r = await api.post('/wallet/pay-credit', { amount: monto, service: pagoCreditoServicio });
+      setSnackbar({ open: true, severity: 'success', message: r.data?.message || '✅ Abono aplicado a tu crédito' });
+      setPagoCreditoMonto(''); setPagoCreditoServicio('');
+      loadWalletStatus();
+      loadServiceCredits();
+    } catch (e: any) {
+      // El backend dice exactamente qué pasó (saldo insuficiente, monto mayor a
+      // la deuda, servicio equivocado); se muestra tal cual.
+      setSnackbar({ open: true, severity: 'error', message: e?.response?.data?.error || 'No se pudo aplicar el abono' });
+    } finally { setPagandoCredito(false); }
+  };
   const [expandedOrderId, setExpandedOrderId] = useState<number | null>(null);
   const [paymentInstructionsDialog, setPaymentInstructionsDialog] = useState<{
     open: boolean;
@@ -16267,6 +16293,66 @@ export default function DashboardClient() {
                     </Paper>
                   );
                 })}
+
+                {/* Abonar el saldo a favor a una línea de crédito usada (tarea 1162).
+                    Solo aparece si hay saldo a favor Y alguna línea con deuda. */}
+                {(() => {
+                  const saldoFavor = Number(walletStatus?.wallet_balance || 0);
+                  const lineasConDeuda = (serviceCredits || []).filter(
+                    (c: any) => c?.service && c.service !== 'terrestre_nacional' && Number(c.used_credit || 0) > 0
+                  );
+                  if (saldoFavor <= 0 || lineasConDeuda.length === 0) return null;
+                  const labels: Record<string, string> = {
+                    aereo: '✈️ Aéreo', maritimo: '🚢 Marítimo',
+                    dhl_liberacion: '📦 DHL Liberación', po_box: '📮 PO Box USA',
+                  };
+                  const sel = lineasConDeuda.find((c: any) => c.service === pagoCreditoServicio);
+                  return (
+                    <Paper variant="outlined" sx={{ p: 2, mt: 1, borderRadius: 3, border: '1px solid #90CAF9', bgcolor: '#F5FAFF' }}>
+                      <Typography variant="body1" fontWeight="bold" sx={{ mb: 0.5 }}>
+                        💳 Pagar crédito con tu saldo a favor
+                      </Typography>
+                      <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1.5 }}>
+                        Tienes {formatCurrency(saldoFavor)} de saldo a favor. Elige a qué línea abonar.
+                      </Typography>
+                      <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, mb: 1.5 }}>
+                        {lineasConDeuda.map((c: any) => (
+                          <Chip
+                            key={c.service}
+                            label={`${labels[c.service] || c.service}: ${formatCurrency(Number(c.used_credit || 0))}`}
+                            color={pagoCreditoServicio === c.service ? 'primary' : 'default'}
+                            variant={pagoCreditoServicio === c.service ? 'filled' : 'outlined'}
+                            onClick={() => { setPagoCreditoServicio(c.service); setPagoCreditoMonto(''); }}
+                          />
+                        ))}
+                      </Box>
+                      <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
+                        <TextField
+                          size="small" label="Monto a abonar" value={pagoCreditoMonto}
+                          onChange={(e) => setPagoCreditoMonto(e.target.value.replace(/[^0-9.]/g, ''))}
+                          sx={{ flex: 1 }}
+                          InputProps={{ startAdornment: <InputAdornment position="start">$</InputAdornment> }}
+                        />
+                        <Button
+                          size="small" variant="outlined" disabled={!sel}
+                          onClick={() => {
+                            if (!sel) return;
+                            // El tope es lo menor entre el saldo a favor y la deuda de esa línea.
+                            setPagoCreditoMonto(String(Math.min(saldoFavor, Number(sel.used_credit || 0)).toFixed(2)));
+                          }}
+                        >Máximo</Button>
+                        <Button
+                          size="small" variant="contained" disabled={pagandoCredito}
+                          onClick={aplicarPagoCreditoCliente}
+                          sx={{ bgcolor: ORANGE, '&:hover': { bgcolor: '#d94d1f' } }}
+                        >{pagandoCredito ? 'Aplicando…' : 'Abonar'}</Button>
+                      </Box>
+                      <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
+                        El abono sale de tu saldo a favor y libera tu línea de crédito.
+                      </Typography>
+                    </Paper>
+                  );
+                })()}
               </>
             )}
           </Box>
