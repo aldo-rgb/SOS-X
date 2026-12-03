@@ -2770,6 +2770,57 @@ export async function pqtxGenerateForPackage(req: Request, res: Response) {
       return;
     }
 
+    // 🚚 Cobrar el flete nacional si la guía Paquete Express se generó por API
+    // ("prepagado") y el PO Box venía SIN flete. Este camino ponía la etiqueta y
+    // el carrier pero nunca national_shipping_cost, así que la guía salía con la
+    // última milla en $0 y el cliente no la pagaba: 12 guías se despacharon así
+    // en un mes (tarea 1175, TKT-2026-4058). No aplica a DHL, marítimo ni "por
+    // cobrar" (COD). Mismo cálculo que bulkAssignDelivery al asignar Paquete
+    // Express: tarifa PQTX por caja (piso $400) y total = venta + GEX + flete.
+    if (persistTable === 'packages' && !isCollect) {
+      try {
+        const costRow = (await pool.query(
+          `SELECT total_boxes, pobox_venta_usd, pobox_service_cost, gex_total_cost,
+                  national_shipping_cost, registered_exchange_rate, monto_pagado,
+                  assigned_address_id, user_id
+             FROM packages WHERE id = $1`,
+          [pkg.id]
+        )).rows[0];
+        if (costRow && !(Number(costRow.national_shipping_cost) > 0)) {
+          const { fleteDePqtxDeLaGuia } = require('./packageController');
+          const cajas = Math.max(1, parseInt(costRow.total_boxes, 10) || 1);
+          // fleteDePqtxDeLaGuia ya devuelve el TOTAL por las `cajas` (porCaja × cajas).
+          const flete = Number(await fleteDePqtxDeLaGuia(
+            pool, Number(pkg.id), costRow.assigned_address_id || null, cajas, costRow.user_id || null));
+          if (flete > 0) {
+            const tc = Number(costRow.registered_exchange_rate) || 0;
+            const ventaMxn = (Number(costRow.pobox_venta_usd) || 0) * tc;
+            // Si no hay TC registrado, el precio del servicio PO Box ya guardado
+            // sirve de base en vez de dejar el total en solo el flete.
+            const base = ventaMxn > 0 ? ventaMxn : (Number(costRow.pobox_service_cost) || 0);
+            const gex = Number(costRow.gex_total_cost) || 0;
+            const pagado = Number(costRow.monto_pagado) || 0;
+            const nuevoTotal = +(base + gex + flete).toFixed(2);
+            const nuevoSaldo = Math.max(0, +(nuevoTotal - pagado).toFixed(2));
+            await pool.query(
+              `UPDATE packages
+                  SET national_shipping_cost = $2,
+                      assigned_cost_mxn = CASE WHEN $3::numeric > 0 THEN $3 ELSE assigned_cost_mxn END,
+                      saldo_pendiente = $4,
+                      updated_at = NOW()
+                WHERE id = $1 AND COALESCE(national_shipping_cost, 0) = 0`,
+              [pkg.id, flete, nuevoTotal, nuevoSaldo]
+            );
+            console.log(`🚚 [PQTX-GEN] flete nacional faltante cobrado a ${pkg.id}: $${flete} → total $${nuevoTotal}, saldo $${nuevoSaldo}`);
+          }
+        }
+      } catch (e: any) {
+        // Nunca romper la generación de la guía por no poder cobrar el flete:
+        // la etiqueta ya existe; el flete se puede corregir después.
+        console.warn('[PQTX-GEN] no se pudo cobrar el flete nacional faltante:', e?.message);
+      }
+    }
+
     res.json({
       success: true,
       multi: piecesData.length > 1,
