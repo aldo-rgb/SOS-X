@@ -268,6 +268,44 @@ export async function acreditarFondeoCartera(
   );
 
   console.log(`[CARTERA] +$${monto.toFixed(2)} a user ${datos.userId} (${datos.reference}, ${datos.origen}). Saldo: $${nuevoSaldo.toFixed(2)}`);
+
+  // 🔔 Aviso in-app de "saldo disponible" (tarea 1183): al cliente y a su
+  // asesor, para que sepan que ya pueden usarlo en el pago de órdenes. Este es
+  // el punto ÚNICO por donde entra todo fondeo al monedero, así que aquí cubre
+  // cualquier origen (asignación manual de Contabilidad, caja, auto-sync…).
+  // Protegido con SAVEPOINT: un fallo al avisar NUNCA debe tumbar el abono.
+  let spNotif = false;
+  try { await db.query('SAVEPOINT sp_notif_saldo'); spNotif = true; } catch { /* no estamos en transacción */ }
+  try {
+    const info = await db.query(
+      `SELECT full_name, box_id, COALESCE(advisor_id, referred_by_id) AS asesor_id
+         FROM users WHERE id = $1`,
+      [datos.userId]
+    );
+    const cli = info.rows[0] || {};
+    const fmt = (n: number) => `$${Number(n).toLocaleString('es-MX', { minimumFractionDigits: 2 })}`;
+    await db.query(
+      `INSERT INTO notifications (user_id, title, message, type, icon, action_url, data)
+       VALUES ($1, $2, $3, 'success', 'wallet', '/wallet', $4::jsonb)`,
+      [datos.userId, '💰 Saldo disponible',
+       `Se abonaron ${fmt(monto)} a tu monedero. Tu saldo a favor es ${fmt(nuevoSaldo)} y ya puedes usarlo para pagar tus órdenes de pago.`,
+       JSON.stringify({ tipo: 'wallet_funding', monto, saldo: nuevoSaldo, reference: datos.reference })]
+    );
+    if (cli.asesor_id && Number(cli.asesor_id) !== Number(datos.userId)) {
+      await db.query(
+        `INSERT INTO notifications (user_id, title, message, type, icon, action_url, data)
+         VALUES ($1, $2, $3, 'info', 'wallet', '/advisor/clients', $4::jsonb)`,
+        [cli.asesor_id, '💰 Saldo en monedero de tu cliente',
+         `${cli.full_name || 'Tu cliente'}${cli.box_id ? ` (${cli.box_id})` : ''} tiene ${fmt(nuevoSaldo)} disponible en su monedero. Puedes usarlo para pagar sus órdenes de pago.`,
+         JSON.stringify({ tipo: 'wallet_funding', client_id: datos.userId, monto, saldo: nuevoSaldo })]
+      );
+    }
+  } catch (e: any) {
+    if (spNotif) await db.query('ROLLBACK TO SAVEPOINT sp_notif_saldo').catch(() => {});
+    console.warn('[CARTERA] no se pudo crear el aviso de saldo disponible:', e?.message);
+  }
+  if (spNotif) await db.query('RELEASE SAVEPOINT sp_notif_saldo').catch(() => {});
+
   return { nuevoSaldo, monto, duplicado: false, depositoId: Number(dep.rows[0].id) };
 }
 

@@ -607,6 +607,8 @@ export default function DashboardAdvisor() {
   // Órdenes de Pago
   const [paymentOrders, setPaymentOrders] = useState<any[]>([]);
   const [paymentOrdersLoading, setPaymentOrdersLoading] = useState(false);
+  // Pagar una orden con el saldo a favor del cliente, desde el panel (tarea 1183).
+  const [payingWalletId, setPayingWalletId] = useState<string | null>(null);
   const [expandedOrderIds, setExpandedOrderIds] = useState<Set<string>>(new Set());
   // Detalle por orden (master + hijas con peso/medidas) — cargado al expandir
   const [orderDetails, setOrderDetails] = useState<Record<string, { loading: boolean; items: any[] }>>({});
@@ -1191,6 +1193,57 @@ export default function DashboardAdvisor() {
       return list;
     } catch { return []; } finally { setPaymentOrdersLoading(false); }
   }, []);
+
+  // Paga la orden con el SALDO A FAVOR del cliente (su monedero). El backend
+  // (/advisor/payment-orders/:id/apply-wallet) reusa el mismo camino del cliente
+  // y descuenta del saldo del cliente, no del asesor (tarea 1183).
+  const handlePayOrderWithWallet = useCallback(async (op: any) => {
+    const rowKey = `${op.created_by}-${op.id}`;
+    const faltante = Number(op.saldo_pendiente) > 0 ? Number(op.saldo_pendiente) : Number(op.total_mxn) || 0;
+    if (!(faltante > 0)) {
+      setSnackbar({ open: true, message: 'Esta orden no tiene saldo por pagar.', severity: 'info' });
+      return;
+    }
+    const fmt = (n: number) => `$${Number(n).toLocaleString('es-MX', { minimumFractionDigits: 2 })}`;
+    let saldo = 0;
+    try {
+      const w = await api.get(`/advisor/clients/${op.client_id}/wallet`);
+      saldo = Number(w.data?.saldo_favor) || 0;
+    } catch {
+      setSnackbar({ open: true, message: 'No se pudo consultar el saldo del cliente.', severity: 'error' });
+      return;
+    }
+    if (!(saldo > 0)) {
+      setSnackbar({ open: true, message: `${op.client_name || 'El cliente'} no tiene saldo a favor disponible.`, severity: 'warning' });
+      return;
+    }
+    const aplicar = Math.min(faltante, saldo);
+    const ref = op.payment_reference || op.folio || `#${op.id}`;
+    const ok = window.confirm(
+      `Vas a pagar ${fmt(aplicar)} de la orden ${ref} con el saldo a favor de ${op.client_name || 'tu cliente'}.\n\n`
+      + `Saldo disponible: ${fmt(saldo)}\n`
+      + `Monto por pagar: ${fmt(faltante)}\n\n`
+      + (aplicar < faltante ? `El saldo no alcanza a cubrir todo; quedará un restante de ${fmt(faltante - aplicar)}.\n\n` : '')
+      + '¿Continuar?'
+    );
+    if (!ok) return;
+    setPayingWalletId(rowKey);
+    try {
+      const res = await api.post(`/advisor/payment-orders/${op.id}/apply-wallet`, { wallet_amount: aplicar });
+      setSnackbar({
+        open: true,
+        message: res.data?.completed
+          ? `✅ Orden ${ref} pagada con el saldo del cliente.`
+          : `✅ Se aplicaron ${fmt(Number(res.data?.wallet_applied) || aplicar)}. Restante: ${fmt(Number(res.data?.new_amount) || 0)}.`,
+        severity: 'success',
+      });
+      await fetchPaymentOrders();
+    } catch (e: any) {
+      setSnackbar({ open: true, message: e?.response?.data?.message || e?.response?.data?.error || 'No se pudo aplicar el saldo.', severity: 'error' });
+    } finally {
+      setPayingWalletId(null);
+    }
+  }, [fetchPaymentOrders]);
 
   /**
    * Trae TODAS las guías del cliente, no las primeras 200.
@@ -4738,6 +4791,22 @@ export default function DashboardAdvisor() {
                               <DownloadIcon fontSize="small" />
                             </IconButton>
                           </Tooltip>
+                          {(isPending || op.status === 'vouchers_partial') && !isPaidStatus && (
+                            <Tooltip title="Pagar con el saldo a favor del cliente">
+                              <span>
+                                <IconButton
+                                  size="small"
+                                  sx={{ color: '#2E7D32' }}
+                                  disabled={payingWalletId === rowKey}
+                                  onClick={() => handlePayOrderWithWallet(op)}
+                                >
+                                  {payingWalletId === rowKey
+                                    ? <CircularProgress size={16} sx={{ color: '#2E7D32' }} />
+                                    : <WalletIcon fontSize="small" />}
+                                </IconButton>
+                              </span>
+                            </Tooltip>
+                          )}
                           {canInvoice && (
                             <Tooltip title="Solicitar factura">
                               <IconButton size="small" sx={{ color: '#7B1FA2' }} onClick={() => openInvoiceDialog(op)}>

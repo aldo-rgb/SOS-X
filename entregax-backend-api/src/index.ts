@@ -7805,7 +7805,7 @@ app.post('/api/advisor/formal-quotes', authenticateToken, createAdvisorFormalQuo
 app.get('/api/advisor/formal-quotes/:id/pdf', authenticateToken, getAdvisorFormalQuotePdfUrl);
 app.post('/api/advisor/quote-requests', authenticateToken, uploadAdvisorQuoteFiles, createAdvisorQuoteRequest);
 
-import { listAdvisorPaymentOrders, createAdvisorPaymentOrder, updateAdvisorPaymentOrderStatus, deleteAdvisorPaymentOrder, getAdvisorPaymentOrderDetail, getAdvisorOrderInvoiceInfo, getAdvisorOrderInvoiceFile, requestAdvisorOrderInvoice, listClientFiscalProfiles, addClientFiscalProfile, deleteClientFiscalProfile, shareAdvisorPaymentOrderPdf, getSharedQuotePdf } from './advisorPaymentOrderController';
+import { listAdvisorPaymentOrders, createAdvisorPaymentOrder, updateAdvisorPaymentOrderStatus, deleteAdvisorPaymentOrder, getAdvisorPaymentOrderDetail, getAdvisorOrderInvoiceInfo, getAdvisorOrderInvoiceFile, requestAdvisorOrderInvoice, listClientFiscalProfiles, addClientFiscalProfile, deleteClientFiscalProfile, shareAdvisorPaymentOrderPdf, getSharedQuotePdf, advisorApplyWalletToOrder } from './advisorPaymentOrderController';
 app.get('/api/advisor/payment-orders', authenticateToken, listAdvisorPaymentOrders);
 app.get('/api/advisor/payment-orders/:id/detail', authenticateToken, getAdvisorPaymentOrderDetail);
 app.get('/api/advisor/payment-orders/:id/invoice-info', authenticateToken, getAdvisorOrderInvoiceInfo);
@@ -7816,6 +7816,8 @@ app.post('/api/advisor/clients/:clientId/fiscal-profiles', authenticateToken, ad
 app.delete('/api/advisor/clients/:clientId/fiscal-profiles/:profileId', authenticateToken, deleteClientFiscalProfile);
 app.post('/api/advisor/payment-orders', authenticateToken, createAdvisorPaymentOrder);
 app.put('/api/advisor/payment-orders/:id/status', authenticateToken, updateAdvisorPaymentOrderStatus);
+// El asesor paga la orden de su cliente con el saldo a favor del cliente (tarea 1183).
+app.post('/api/advisor/payment-orders/:id/apply-wallet', authenticateToken, paymentLimiter, validateBody(applyWalletPoboxSchema), advisorApplyWalletToOrder);
 app.delete('/api/advisor/payment-orders/:id', authenticateToken, deleteAdvisorPaymentOrder);
 app.get('/api/advisor/payment-orders/:orderId/proofs', authenticateToken, getAdvisorPaymentProofs);
 app.post('/api/advisor/payment-orders/:orderId/proof', authenticateToken, advisorProofUpload.single('proof'), uploadAdvisorPaymentProof);

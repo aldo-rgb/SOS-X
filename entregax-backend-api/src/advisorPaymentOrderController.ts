@@ -997,6 +997,58 @@ export const deleteAdvisorPaymentOrder = async (req: Request, res: Response): Pr
 
 // ─── DETAIL (con desglose por guía hija) ────────────────────────────────────
 // Devuelve la orden + items por package: master con sus hijos (N1/N2/N3 USD + MXN)
+/**
+ * El asesor paga una orden de su cliente con el SALDO A FAVOR del cliente
+ * (su monedero), desde el panel del asesor (tarea 1183). No inventa un camino
+ * nuevo de cobro: valida que la orden sea de un cliente suyo y delega en
+ * `applyWalletToPoboxOrder` —el mismo que usa el cliente—, poniendo al CLIENTE
+ * como dueño del monedero. Así hereda tal cual el descuento del saldo, el
+ * cierre de la orden, el marcado de guías pagadas, la bitácora y las comisiones.
+ */
+export const advisorApplyWalletToOrder = async (req: Request, res: Response): Promise<any> => {
+  try {
+    const aid = advisorId(req);
+    if (!aid) return res.status(401).json({ error: 'No autenticado' });
+    const orderId = parseInt(String(req.params.id), 10);
+    if (!orderId || Number.isNaN(orderId)) return res.status(400).json({ error: 'ID de orden inválido' });
+
+    // La orden del asesor puede venir como id de pobox_payments (la del cliente)
+    // o como id de advisor_payment_orders (la que creó el asesor, que apunta a
+    // su pobox_payment_id). Se resuelve al pobox_payment real, con el candado de
+    // que el cliente sea del asesor (o que el rol vea todas).
+    const todas = veTodasLasOrdenes(req);
+    const r = await pool.query(
+      `SELECT pp.id, pp.user_id,
+              (COALESCE(u.advisor_id,0) = $2 OR COALESCE(u.referred_by_id,0) = $2) AS es_suyo
+         FROM pobox_payments pp JOIN users u ON u.id = pp.user_id
+        WHERE pp.id = $1
+        UNION ALL
+        SELECT pp2.id, pp2.user_id,
+              (apo.advisor_id = $2) AS es_suyo
+         FROM advisor_payment_orders apo
+         JOIN pobox_payments pp2 ON pp2.id = apo.pobox_payment_id
+        WHERE apo.id = $1
+        LIMIT 1`,
+      [orderId, aid]
+    );
+    if (r.rowCount === 0) return res.status(404).json({ error: 'Orden no encontrada' });
+    const ord = r.rows[0];
+    if (!todas && ord.es_suyo !== true) return res.status(403).json({ error: 'Esa orden no es de un cliente tuyo' });
+
+    // Delegar en el camino del cliente, con el CLIENTE como dueño del monedero.
+    const { applyWalletToPoboxOrder } = await import('./poboxPaymentController');
+    const fakeReq: any = {
+      user: { userId: Number(ord.user_id) },
+      params: { id: String(ord.id) },
+      body: req.body,
+    };
+    return applyWalletToPoboxOrder(fakeReq, res);
+  } catch (e: any) {
+    console.error('[advisorApplyWalletToOrder]', e?.message);
+    return res.status(500).json({ error: 'No se pudo aplicar el saldo', message: e?.message });
+  }
+};
+
 export const getAdvisorPaymentOrderDetail = async (req: Request, res: Response): Promise<any> => {
   try {
     await ensureTable();
