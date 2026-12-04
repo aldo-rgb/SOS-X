@@ -6880,8 +6880,11 @@ export const uploadNationalGuide = async (req: Request, res: Response): Promise<
 // que viven en su propia tabla con su propio id.
 export const uploadMaritimeNationalGuide = async (req: Request, res: Response): Promise<any> => {
     try {
-        const orderId = parseInt(String(req.params.id), 10);
-        if (!orderId) return res.status(400).json({ error: 'ID de orden inválido' });
+        const rawId = parseInt(String(req.params.id), 10);
+        if (!rawId) return res.status(400).json({ error: 'ID de orden inválido' });
+        // Las órdenes marítimas se muestran con el id desplazado (+100000) en el
+        // portal; quitar el offset para encontrar la fila real (igual que DHL).
+        const orderId = (rawId >= 100000 && rawId < 300000) ? rawId - 100000 : rawId;
 
         const permiso = await puedeTocarGuiaNacional(req, 'maritime_orders', orderId);
         if (!permiso.ok) return res.status(permiso.status).json({ error: permiso.error });
@@ -6932,8 +6935,9 @@ export const streamNationalGuide = async (req: Request, res: Response): Promise<
 
 export const streamMaritimeNationalGuide = async (req: Request, res: Response): Promise<any> => {
     try {
-        const orderId = parseInt(String(req.params.id), 10);
-        if (!orderId) return res.status(400).json({ error: 'ID inválido' });
+        const rawId = parseInt(String(req.params.id), 10);
+        if (!rawId) return res.status(400).json({ error: 'ID inválido' });
+        const orderId = (rawId >= 100000 && rawId < 300000) ? rawId - 100000 : rawId;
         const { getS3ObjectBuffer } = await import('./s3Service');
         const buffer = await getS3ObjectBuffer(`national-guides/mar-${orderId}.pdf`);
         if (!buffer || buffer.length === 0) return res.status(404).json({ error: 'Guía no encontrada' });
@@ -6951,8 +6955,15 @@ export const streamMaritimeNationalGuide = async (req: Request, res: Response): 
 // el grupo para que quede disponible desde cualquier guía.
 export const uploadDhlNationalGuide = async (req: Request, res: Response): Promise<any> => {
     try {
-        const dhlId = parseInt(String(req.params.id), 10);
-        if (!dhlId) return res.status(400).json({ error: 'ID inválido' });
+        const rawId = parseInt(String(req.params.id), 10);
+        if (!rawId) return res.status(400).json({ error: 'ID inválido' });
+        // El portal del cliente muestra las guías DHL con el id DESPLAZADO
+        // (+300000) para que no choque con packages, y manda ese id al subir su
+        // guía propia. Hay que quitar el offset antes de buscar la fila real:
+        // sin esto, `WHERE id = 302247` nunca encontraba la guía DHL 2247 y la
+        // subida fallaba con 404 para TODA guía DHL desde el portal
+        // (TKT-2026-4060). Mismo patrón que bulkAssignDelivery (~8712).
+        const dhlId = rawId >= 300000 ? rawId - 300000 : rawId;
 
         const permiso = await puedeTocarGuiaNacional(req, 'dhl_shipments', dhlId);
         if (!permiso.ok) return res.status(permiso.status).json({ error: permiso.error });
@@ -7002,8 +7013,11 @@ export const uploadDhlNationalGuide = async (req: Request, res: Response): Promi
 
 export const streamDhlNationalGuide = async (req: Request, res: Response): Promise<any> => {
     try {
-        const dhlId = parseInt(String(req.params.id), 10);
-        if (!dhlId) return res.status(400).json({ error: 'ID inválido' });
+        const rawId = parseInt(String(req.params.id), 10);
+        if (!rawId) return res.status(400).json({ error: 'ID inválido' });
+        // Mismo offset que al subir: el id puede llegar desplazado (+300000)
+        // desde el portal y la llave en S3 se guarda con el id REAL.
+        const dhlId = rawId >= 300000 ? rawId - 300000 : rawId;
         const { getS3ObjectBuffer } = await import('./s3Service');
         const buffer = await getS3ObjectBuffer(`national-guides/dhl-${dhlId}.pdf`);
         if (!buffer || buffer.length === 0) return res.status(404).json({ error: 'Guía no encontrada' });
