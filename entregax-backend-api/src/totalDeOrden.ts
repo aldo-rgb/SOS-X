@@ -56,6 +56,13 @@ export async function totalCanonicoDeOrden(
   if (Number(existen.rows[0]?.n) !== ids.length) return null;
 
   const tc = Number(tcDeLaOrden) > 0 ? Number(tcDeLaOrden) : 0;
+  // El flete se lee TAL CUAL de `national_shipping_cost`: NO se aplica aquí el
+  // piso de $400 del frontend. Cuando el flete se mete a mano como cargo_extra
+  // (un ajuste con concepto "Costo de envío nacional"), ya entra por la cuenta
+  // de `ajustes` de abajo; sumarle además el piso lo cobraría DOS veces. La red
+  // contra el navegador viejo (tarea 1181) funciona igual: al asignar Paquete
+  // Express el flete SÍ queda sellado en `national_shipping_cost`, así que esta
+  // cuenta lo ve aunque la pantalla del cliente traiga la cotización vieja.
   const r = await db.query(
     `WITH g AS (
        SELECT p.id, p.tracking_internal, p.service_type::text AS svc,
@@ -78,6 +85,12 @@ export async function totalCanonicoDeOrden(
   ).catch(() => null);
   if (!r) return null;
 
+  const f0 = r.rows[0] || {};
+  const baseSum = Number(f0.base) || 0;
+  const fleteSum = Number(f0.flete) || 0;
+  const gexSum = Number(f0.gex) || 0;
+  const numGuias = Number(f0.guias) || 0;
+
   const trk = await db.query(
     `SELECT COALESCE(SUM(
               CASE WHEN aj.tipo = 'descuento' THEN -1 ELSE 1 END
@@ -93,15 +106,14 @@ export async function totalCanonicoDeOrden(
     [ids, paymentReference, tc],
   );
 
-  const f = r.rows[0] || {};
-  const base = Number(f.base) || 0;
-  const flete = Number(f.flete) || 0;
-  const gex = Number(f.gex) || 0;
+  const base = baseSum;
+  const flete = fleteSum;
+  const gex = gexSum;
   const ajustes = Number(trk.rows[0]?.ajustes) || 0;
   const redondear = (n: number) => Math.round(n * 100) / 100;
   return {
     base: redondear(base), ajustes: redondear(ajustes), flete: redondear(flete), gex: redondear(gex),
-    guias: Number(f.guias) || 0,
+    guias: numGuias,
     total: redondear(base + ajustes + flete + gex),
   };
 }

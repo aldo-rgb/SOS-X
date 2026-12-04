@@ -410,12 +410,35 @@ export const createPoboxPaypalPayment = async (req: Request, res: Response): Pro
             if (await bloqueadoPorServicio(res, serviceTypeDb, 'pago PayPal PO Box')) return;
         }
 
+        // 🧮 PO Box: red de flete nacional (tarea 1181). En tarjeta/PayPal el
+        // cobro es inmediato, así que NO se sube el monto a escondidas —cobrarle
+        // al cliente más de lo que vio su pantalla es peor que el bug—. Si la
+        // cuenta del servidor (que ya trae el flete nacional sellado en la guía)
+        // es mayor que la del navegador, la cotización venía vieja: se rechaza y
+        // se pide recargar.
+        try {
+            const idsCanon = (packageIds as any[]).map(Number).filter(Boolean);
+            if (serviceTypeDb === 'POBOX_USA' && idsCanon.length > 0) {
+                const { totalCanonicoDeOrden } = await import('./totalDeOrden');
+                const { getUsdToMxnRate } = await import('./customerServiceController');
+                const canon = await totalCanonicoDeOrden(pool, idsCanon, null, await getUsdToMxnRate());
+                if (canon && canon.total > 0 && canon.total - Number(totalAmount) >= 0.01) {
+                    console.warn(`[orden-pago PayPal] pobox: navegador $${Number(totalAmount).toFixed(2)} vs servidor $${canon.total.toFixed(2)}. Cotización vieja, se rechaza.`);
+                    return res.status(409).json({
+                        error: 'Tu cotización cambió',
+                        message: 'El flete nacional de tu envío se actualizó. Recarga la página para ver el total correcto antes de pagar.',
+                        serverTotal: canon.total,
+                    });
+                }
+            }
+        } catch (e: any) { console.warn('[orden-pago PayPal] no se pudo revisar el total pobox:', e?.message); }
+
         // Crear registro de pago en base de datos
         const paymentRef = generatePaymentReference('PP');
-        
+
         const paymentResult = await pool.query(`
             INSERT INTO pobox_payments (
-                user_id, package_ids, amount, currency, payment_method, 
+                user_id, package_ids, amount, currency, payment_method,
                 payment_reference, status, requiere_factura, service_type, created_at
             ) VALUES ($1, $2, $3, $4, 'paypal', $5, 'pending', $6, $7, CURRENT_TIMESTAMP)
             RETURNING id
@@ -804,6 +827,27 @@ export const createPoboxOpenpayPayment = async (req: Request, res: Response): Pr
                 duplicates: dupCheck.duplicates
             });
         }
+
+        // 🧮 PO Box: red de flete nacional (tarea 1181). Cobro con tarjeta es
+        // inmediato: no se sube el monto a escondidas. Si la cuenta del servidor
+        // (que ya trae el flete nacional sellado en la guía) supera la del
+        // navegador, la cotización venía vieja → se rechaza y se pide recargar.
+        try {
+            const idsCanon = (packageIds as any[]).map(Number).filter(Boolean);
+            if (idsCanon.length > 0) {
+                const { totalCanonicoDeOrden } = await import('./totalDeOrden');
+                const { getUsdToMxnRate } = await import('./customerServiceController');
+                const canon = await totalCanonicoDeOrden(pool, idsCanon, null, await getUsdToMxnRate());
+                if (canon && canon.total > 0 && canon.total - Number(totalAmount) >= 0.01) {
+                    console.warn(`[orden-pago OpenPay] pobox: navegador $${Number(totalAmount).toFixed(2)} vs servidor $${canon.total.toFixed(2)}. Cotización vieja, se rechaza.`);
+                    return res.status(409).json({
+                        error: 'Tu cotización cambió',
+                        message: 'El flete nacional de tu envío se actualizó. Recarga la página para ver el total correcto antes de pagar.',
+                        serverTotal: canon.total,
+                    });
+                }
+            }
+        } catch (e: any) { console.warn('[orden-pago OpenPay] no se pudo revisar el total pobox:', e?.message); }
 
         // Obtener datos del usuario
         const userResult = await pool.query(
@@ -1208,6 +1252,35 @@ export const createPoboxCashPayment = async (req: AuthRequest, res: Response): P
             }
         } catch (e: any) {
             console.warn('[orden-pago] no se pudo revisar el total aereo:', e?.message);
+        }
+
+        // 🧮 PO Box: la misma red que el aéreo, pero por el FLETE NACIONAL.
+        // La cotización la arma el navegador; si trae la página vieja —o la guía
+        // llega con national_shipping_cost en 0— sale sin última milla y nadie
+        // del lado servidor lo atrapaba (TKT-2026-4076 / tarea 1181). El total
+        // canónico ya aplica el piso de $400 para paquetería real, así que si es
+        // MAYOR al que pidió el navegador, se cobra el del servidor. Nunca se
+        // BAJA: un total mayor pactado a mano se respeta. Solo órdenes 100% PO
+        // Box (el canónico devuelve null si hay ids desplazados de DHL/marítimo).
+        // El total del servidor lee el flete ya sellado en national_shipping_cost
+        // (al asignar Paquete Express queda ahí), así que ve la última milla
+        // aunque el navegador traiga la cotización vieja.
+        try {
+            const idsCanon = filteredPackageIds.map(Number).filter(Boolean);
+            if (serviceTypeForConfig === 'POBOX_USA' && idsCanon.length > 0) {
+                const { totalCanonicoDeOrden } = await import('./totalDeOrden');
+                const { getUsdToMxnRate } = await import('./customerServiceController');
+                const canon = await totalCanonicoDeOrden(pool, idsCanon, null, await getUsdToMxnRate());
+                if (canon && canon.total > 0 && canon.total - Number(finalTotalAmount) >= 0.01) {
+                    console.warn(
+                        `[orden-pago] pobox: el navegador pidio $${Number(finalTotalAmount).toFixed(2)} y la `
+                        + `cuenta del servidor (con el flete nacional sellado) son $${canon.total.toFixed(2)}. `
+                        + 'Se cobra el del servidor.');
+                    finalTotalAmount = canon.total;
+                }
+            }
+        } catch (e: any) {
+            console.warn('[orden-pago] no se pudo revisar el total pobox:', e?.message);
         }
 
         // ✨ Verificar si ya existe un pago pendiente para EXACTAMENTE estos paquetes (post-filtrado)
