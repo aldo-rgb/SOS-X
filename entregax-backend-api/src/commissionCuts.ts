@@ -276,9 +276,20 @@ async function calcularCorte(from: string, to: string) {
        FROM advisor_commissions ac
        LEFT JOIN users cu ON cu.id = ac.client_id
       WHERE ${ELEGIBLE}
-        AND ${FECHA_COBRABLE} BETWEEN $1::date AND $2::date
+        -- Antes se filtraba FECHA_COBRABLE BETWEEN from AND to (ventana estricta).
+        -- Eso dejaba HUÉRFANAS las comisiones que se volvían cobrables DESPUÉS de
+        -- que su corte ya había cerrado: no entraban al corte cerrado (su fecha no
+        -- caía en la ventana al momento de cerrar) y en el corte siguiente su fecha
+        -- quedaba ANTES del nuevo 'from', así que no volvían a aparecer nunca ni se
+        -- pagaban. El asesor las veía en el desglose ("por cobrar") pero NO en el
+        -- panel / próximo corte de la app (TKT-2026-3933). Ahora el corte barre
+        -- TODO lo cobrable hasta 'to'. No hay doble pago: ELEGIBLE exige
+        -- status='pending' y cerrar un corte marca sus comisiones como 'paid', con
+        -- lo que dejan de ser elegibles. El 'from' sigue siendo la etiqueta del
+        -- periodo del corte, pero ya no excluye lo cobrable que se arrastra.
+        AND ${FECHA_COBRABLE} <= $1::date
       ORDER BY ac.advisor_name, ac.created_at`,
-    [from, to]
+    [to]
   );
 
   type Linea = {
