@@ -1199,9 +1199,14 @@ export default function DashboardAdvisor() {
   // y descuenta del saldo del cliente, no del asesor (tarea 1183).
   const handlePayOrderWithWallet = useCallback(async (op: any) => {
     const rowKey = `${op.created_by}-${op.id}`;
-    const faltante = Number(op.saldo_pendiente) > 0 ? Number(op.saldo_pendiente) : Number(op.total_mxn) || 0;
+    // Lo que falta por cobrar YA viene calculado del servidor (amount menos
+    // comprobantes, monedero y crédito). No se cae a total_mxn: en una orden
+    // con comprobante parcial, el total todavía incluye lo ya depositado y
+    // ofrecería cobrar de más (el backend igual lo topa, pero el diálogo debe
+    // decir la verdad).
+    const faltante = Number(op.saldo_pendiente) > 0 ? Number(op.saldo_pendiente) : 0;
     if (!(faltante > 0)) {
-      setSnackbar({ open: true, message: 'Esta orden no tiene saldo por pagar.', severity: 'info' });
+      setSnackbar({ open: true, message: 'Esta orden ya no tiene saldo por cobrar (puede tener un comprobante en revisión por el total).', severity: 'info' });
       return;
     }
     const fmt = (n: number) => `$${Number(n).toLocaleString('es-MX', { minimumFractionDigits: 2 })}`;
@@ -4624,6 +4629,14 @@ export default function DashboardAdvisor() {
                 const ref = op.payment_reference || `#${op.id}`;
                 // Solicitar factura: pagada y dentro de los 3 días posteriores al pago.
                 const isPaidStatus = op.status === 'pagado' || op.status === 'completed' || op.status === 'paid';
+                // Botón "Pagar con saldo": el endpoint del asesor TRADUCE el estado
+                // (pending_payment→pendiente, vouchers_submitted/partial→en_proceso),
+                // así que filtrar por el estado crudo (vouchers_partial) no servía:
+                // nunca llega. Se muestra cuando de verdad queda saldo por cobrar y la
+                // orden no está cerrada; el backend vuelve a topar el monto en lo que
+                // falta y rechaza las que ya tienen comprobante por el total (1183).
+                const esCerrada = isPaidStatus || op.status === 'cancelado' || op.status === 'cancelled' || op.status === 'expired';
+                const tieneSaldoPorCobrar = Number(op.saldo_pendiente) > 0;
                 // Distinción crédito: "Crédito" (a crédito, sin liquidar) vs "Crédito Pagado" (liquidado).
                 const isCreditPay = String(op.payment_method || '').toLowerCase() === 'credit';
                 const isCreditPaid = isPaidStatus && isCreditPay;
@@ -4791,19 +4804,22 @@ export default function DashboardAdvisor() {
                               <DownloadIcon fontSize="small" />
                             </IconButton>
                           </Tooltip>
-                          {(isPending || op.status === 'vouchers_partial') && !isPaidStatus && (
-                            <Tooltip title="Pagar con el saldo a favor del cliente">
+                          {tieneSaldoPorCobrar && !esCerrada && (
+                            <Tooltip title="Pagar esta cotización con el saldo a favor del cliente">
                               <span>
-                                <IconButton
+                                <Button
                                   size="small"
-                                  sx={{ color: '#2E7D32' }}
+                                  variant="contained"
+                                  disableElevation
+                                  startIcon={payingWalletId === rowKey
+                                    ? <CircularProgress size={14} sx={{ color: '#fff' }} />
+                                    : <WalletIcon sx={{ fontSize: 16 }} />}
                                   disabled={payingWalletId === rowKey}
                                   onClick={() => handlePayOrderWithWallet(op)}
+                                  sx={{ bgcolor: '#2E7D32', '&:hover': { bgcolor: '#1B5E20' }, textTransform: 'none', fontWeight: 700, fontSize: '0.7rem', whiteSpace: 'nowrap', px: 1, minWidth: 0 }}
                                 >
-                                  {payingWalletId === rowKey
-                                    ? <CircularProgress size={16} sx={{ color: '#2E7D32' }} />
-                                    : <WalletIcon fontSize="small" />}
-                                </IconButton>
+                                  Pagar con saldo
+                                </Button>
                               </span>
                             </Tooltip>
                           )}
