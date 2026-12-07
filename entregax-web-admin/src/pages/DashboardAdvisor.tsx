@@ -194,6 +194,7 @@ interface AdvisorClient {
   pendingPaymentCount: number;
   pendingPaymentTotal: number;
   missingInstructionsCount: number;
+  bloquearEnvioSinInstrucciones: boolean;
   activityStatus: 'new' | 'active' | 'dormant';
   daysSinceLastShipment: number | null;
 }
@@ -2335,6 +2336,33 @@ export default function DashboardAdvisor() {
     }
   };
 
+  // Tarea 1189: el asesor prende/apaga el envío automático sin instrucciones de su cliente.
+  // Switch ON  = la caja puede salir a tránsito sin instrucciones (default).
+  // Switch OFF = bloqueado: exige instrucciones antes de salir (reempaque/pickup).
+  const [envioAutoSaving, setEnvioAutoSaving] = useState<number | null>(null);
+  const handleToggleEnvioAuto = async (clientId: number, permitir: boolean) => {
+    const bloquear = !permitir;
+    setEnvioAutoSaving(clientId);
+    // Optimista: refleja el cambio de inmediato en la lista.
+    setClients(prev => prev.map(c => c.id === clientId ? { ...c, bloquearEnvioSinInstrucciones: bloquear } : c));
+    try {
+      await api.patch(`/advisor/clients/${clientId}/envio-auto`, { bloquear });
+      setSnackbar({
+        open: true,
+        message: permitir
+          ? 'Las cajas de este cliente pueden salir sin instrucciones'
+          : 'Bloqueado: este cliente necesita instrucciones antes de que salga su caja',
+        severity: 'success',
+      });
+    } catch (e: any) {
+      // Revertir si falló.
+      setClients(prev => prev.map(c => c.id === clientId ? { ...c, bloquearEnvioSinInstrucciones: !bloquear } : c));
+      setSnackbar({ open: true, message: e?.response?.data?.error || 'No se pudo cambiar el envío automático', severity: 'error' });
+    } finally {
+      setEnvioAutoSaving(null);
+    }
+  };
+
   const fetchCarriersAdvisor = async (serviceType: string) => {
     if (carriersCache[serviceType]) return carriersCache[serviceType];
     try {
@@ -3601,6 +3629,23 @@ export default function DashboardAdvisor() {
                 {/* Row 5: nota */}
                 <Box sx={{ mb: 1 }}>{renderClientNote(c)}</Box>
 
+                {/* Row 5b: envío sin instrucciones (tarea 1189) */}
+                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1, p: 0.75, borderRadius: 1, bgcolor: '#f5f5f5' }}>
+                  <Box sx={{ minWidth: 0, pr: 1 }}>
+                    <Typography variant="caption" fontWeight={700} display="block">Enviar sin instrucciones</Typography>
+                    <Typography variant="caption" color="text.secondary" sx={{ fontSize: 9 }}>
+                      {c.bloquearEnvioSinInstrucciones ? 'Bloqueado (espera instrucciones)' : 'Activo (viaja y espera destino en MTY)'}
+                    </Typography>
+                  </Box>
+                  <Switch
+                    size="small"
+                    color="success"
+                    checked={!c.bloquearEnvioSinInstrucciones}
+                    disabled={envioAutoSaving === c.id}
+                    onChange={(e) => handleToggleEnvioAuto(c.id, e.target.checked)}
+                  />
+                </Box>
+
                 {/* Row 6: actions */}
                 <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
                   <Button
@@ -3656,12 +3701,13 @@ export default function DashboardAdvisor() {
                   <TableCell align="center">CSF</TableCell>
                   <TableCell align="center">Cartera</TableCell>
                   <TableCell align="center">Instrucciones</TableCell>
+                  <TableCell align="center">Envío s/instr.</TableCell>
                 </TableRow>
               </TableHead>
               <TableBody>
                 {clients.length === 0 && !clientsLoading && (
                   <TableRow>
-                    <TableCell colSpan={11} align="center" sx={{ py: 4 }}>
+                    <TableCell colSpan={12} align="center" sx={{ py: 4 }}>
                       <Typography color="text.secondary">{t('advisor.noClients')}</Typography>
                     </TableCell>
                   </TableRow>
@@ -3775,6 +3821,19 @@ export default function DashboardAdvisor() {
                           sx={{ textTransform: 'none', fontSize: '0.72rem', fontWeight: 700, py: 0.5, px: 1.5, borderRadius: 2, borderWidth: 1.5, minWidth: 92, color: '#C62828', borderColor: '#C62828', bgcolor: '#fff', '&:hover': { borderWidth: 1.5, bgcolor: '#C62828', color: '#fff', borderColor: '#C62828' } }}>
                           Enviar
                         </Button>
+                      </Tooltip>
+                    </TableCell>
+                    <TableCell align="center">
+                      <Tooltip title={c.bloquearEnvioSinInstrucciones
+                        ? 'Bloqueado: sus cajas esperan instrucciones antes de salir. Préndelo para que salgan sin esperar.'
+                        : 'Activo: sus cajas salen a tránsito sin esperar instrucciones (el destino se captura en MTY). Apágalo si hace reempaque o pickup.'}>
+                        <Switch
+                          size="small"
+                          color="success"
+                          checked={!c.bloquearEnvioSinInstrucciones}
+                          disabled={envioAutoSaving === c.id}
+                          onChange={(e) => handleToggleEnvioAuto(c.id, e.target.checked)}
+                        />
                       </Tooltip>
                     </TableCell>
                   </TableRow>
