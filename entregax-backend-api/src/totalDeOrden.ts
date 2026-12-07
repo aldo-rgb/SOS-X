@@ -66,12 +66,35 @@ export async function totalCanonicoDeOrden(
   const r = await db.query(
     `WITH g AS (
        SELECT p.id, p.tracking_internal, p.service_type::text AS svc,
-         COALESCE(
-           NULLIF(p.assigned_cost_mxn, 0),
-           NULLIF(p.pobox_service_cost, 0),
-           NULLIF(p.air_sale_price, 0) * COALESCE(NULLIF(p.registered_exchange_rate, 0), NULLIF($2::numeric, 0), 1),
-           NULLIF(p.pobox_venta_usd, 0) * COALESCE(NULLIF(p.registered_exchange_rate, 0), NULLIF($2::numeric, 0), 1),
-           0)::numeric AS base,
+         (CASE
+            -- PO Box REPACK: la base es venta USD x TC registrado. pobox_service_cost
+            -- queda stale en los repacks, por eso tanto la app como el portal web
+            -- cobran USD x TC. Espejamos ese calculo aqui.
+            WHEN p.service_type::text = 'POBOX_USA'
+                 AND UPPER(COALESCE(p.tracking_internal, '')) LIKE 'US-REPACK-%'
+              THEN COALESCE(NULLIF(p.pobox_venta_usd, 0), 0)
+                   * COALESCE(NULLIF(p.registered_exchange_rate, 0), NULLIF($2::numeric, 0), 1)
+            -- PO Box normal: la base es pobox_service_cost (sellado en recepcion con
+            -- el TC registrado), NO assigned_cost_mxn. Algunas rutas recalculan
+            -- assigned_cost_mxn con el TC del DIA al asignar instrucciones, asi que se
+            -- desalinea del total que ve el cliente (pobox_service_cost + flete + GEX)
+            -- y dispara en falso el candado "Tu cotizacion cambio" aunque no falte nada
+            -- que cobrar (tarea 1192: diferencia de centavos por el TC entre recepcion
+            -- y asignacion). El flete y el GEX se suman aparte abajo, igual que en
+            -- PaymentSummaryScreen de la app.
+            WHEN p.service_type::text = 'POBOX_USA'
+              THEN COALESCE(
+                     NULLIF(p.pobox_service_cost, 0),
+                     NULLIF(p.pobox_venta_usd, 0) * COALESCE(NULLIF(p.registered_exchange_rate, 0), NULLIF($2::numeric, 0), 1),
+                     NULLIF(p.assigned_cost_mxn, 0),
+                     0)
+            ELSE COALESCE(
+                   NULLIF(p.assigned_cost_mxn, 0),
+                   NULLIF(p.pobox_service_cost, 0),
+                   NULLIF(p.air_sale_price, 0) * COALESCE(NULLIF(p.registered_exchange_rate, 0), NULLIF($2::numeric, 0), 1),
+                   NULLIF(p.pobox_venta_usd, 0) * COALESCE(NULLIF(p.registered_exchange_rate, 0), NULLIF($2::numeric, 0), 1),
+                   0)
+          END)::numeric AS base,
          COALESCE(p.national_shipping_cost, 0)::numeric AS flete,
          COALESCE(p.gex_total_cost, 0)::numeric AS gex
        FROM packages p WHERE p.id = ANY($1::int[])
