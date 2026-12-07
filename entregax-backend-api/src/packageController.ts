@@ -7938,6 +7938,78 @@ export const undoRepack = async (req: Request, res: Response): Promise<void> => 
 // ============================================
 // ENDPOINT: OBTENER PAQUETES LISTOS PARA SALIDA (PO BOX USA)
 // ============================================
+// ============================================
+// TAREA 1189: toggle "enviar cajas PO Box sin instrucciones"
+// bloquear = false (default) -> la caja viaja y espera el destino en MTY
+// bloquear = true            -> exige instrucciones antes de salir (reempaque/pickup)
+// El flag vive en users.bloquear_envio_sin_instrucciones y lo pueden mover
+// el propio cliente o su asesor (último que escribe gana; se guarda quién/cuándo).
+// ============================================
+export const getClientEnvioSinInstrucciones = async (req: Request, res: Response): Promise<void> => {
+    try {
+        const userId = (req as any).user?.userId || (req as any).user?.id;
+        if (!userId) { res.status(401).json({ error: 'No autorizado' }); return; }
+        const r = await pool.query(
+            `SELECT COALESCE(bloquear_envio_sin_instrucciones, FALSE) AS bloquear FROM users WHERE id = $1`,
+            [userId]
+        );
+        res.json({ bloquear: r.rows[0]?.bloquear === true });
+    } catch (error: any) {
+        console.error('❌ getClientEnvioSinInstrucciones:', error?.message);
+        res.status(500).json({ error: error.message });
+    }
+};
+
+export const setClientEnvioSinInstrucciones = async (req: Request, res: Response): Promise<void> => {
+    try {
+        const userId = (req as any).user?.userId || (req as any).user?.id;
+        if (!userId) { res.status(401).json({ error: 'No autorizado' }); return; }
+        const bloquear = req.body?.bloquear === true || req.body?.bloquear === 'true';
+        await pool.query(
+            `UPDATE users SET bloquear_envio_sin_instrucciones = $1,
+                              bloqueo_envio_set_by = $2, bloqueo_envio_set_at = NOW()
+              WHERE id = $3`,
+            [bloquear, userId, userId]
+        );
+        res.json({ success: true, bloquear });
+    } catch (error: any) {
+        console.error('❌ setClientEnvioSinInstrucciones:', error?.message);
+        res.status(500).json({ error: error.message });
+    }
+};
+
+export const setClientEnvioSinInstruccionesByAdvisor = async (req: Request, res: Response): Promise<void> => {
+    try {
+        const advisorId = (req as any).user?.userId || (req as any).user?.id;
+        const role = String((req as any).user?.role || '');
+        const clientId = parseInt(String(req.params.clientId), 10);
+        if (!advisorId) { res.status(401).json({ error: 'No autorizado' }); return; }
+        if (!clientId) { res.status(400).json({ error: 'clientId inválido' }); return; }
+        const bloquear = req.body?.bloquear === true || req.body?.bloquear === 'true';
+
+        // Solo el asesor dueño del cliente (o dirección/admin/super_admin) puede cambiarlo.
+        const isPrivileged = ['admin', 'super_admin', 'director'].includes(role);
+        if (!isPrivileged) {
+            const own = await pool.query(
+                `SELECT 1 FROM users WHERE id = $1 AND (advisor_id = $2 OR referred_by_id = $2)`,
+                [clientId, advisorId]
+            );
+            if (own.rows.length === 0) { res.status(403).json({ error: 'Ese cliente no es de tu cartera' }); return; }
+        }
+
+        await pool.query(
+            `UPDATE users SET bloquear_envio_sin_instrucciones = $1,
+                              bloqueo_envio_set_by = $2, bloqueo_envio_set_at = NOW()
+              WHERE id = $3`,
+            [bloquear, advisorId, clientId]
+        );
+        res.json({ success: true, clientId, bloquear });
+    } catch (error: any) {
+        console.error('❌ setClientEnvioSinInstruccionesByAdvisor:', error?.message);
+        res.status(500).json({ error: error.message });
+    }
+};
+
 export const getOutboundReadyPackages = async (req: Request, res: Response): Promise<void> => {
     try {
         // 🚚 Esta cola es de PO Box: las cajas estan fisicamente en Hidalgo TX
@@ -7956,15 +8028,17 @@ export const getOutboundReadyPackages = async (req: Request, res: Response): Pro
             });
             return;
         }
-        // Leer toggle: requerir instrucciones asignadas (solo PO Box / US-) para aparecer en Control de Salidas.
-        // Default FALSE para no romper instalaciones previas.
-        let requireInstructions = false;
+        // Kill-switch global (system_configurations.require_instructions_to_load_pobox):
+        // si está PRENDIDO, TODOS los clientes requieren instrucciones para que la caja
+        // aparezca en Control de Salidas (comportamiento viejo, anterior a la tarea 1189).
+        // Si está apagado, manda la preferencia por cliente (abajo).
+        let killSwitch = false;
         try {
             const cfg = await pool.query(
                 `SELECT config_value FROM system_configurations
                  WHERE config_key = 'require_instructions_to_load_pobox' AND is_active = TRUE LIMIT 1`
             );
-            requireInstructions = cfg.rows[0]?.config_value?.enabled === true;
+            killSwitch = cfg.rows[0]?.config_value?.enabled === true;
         } catch { /* tabla puede no existir aún */ }
 
         // Paquetes US en bodega listos para salir:
@@ -7974,16 +8048,22 @@ export const getOutboundReadyPackages = async (req: Request, res: Response): Pro
         // 3. Guías master normales con hijas: NO mostrar (mostrar sus hijas en su lugar)
         // 4. Guías hijas de master normal (-01, -02, etc): Mostrar (son las que se escanean)
         // 5. Guías individuales sin hijas: Mostrar como están
-        // 6. Si requireInstructions === true: ocultar guías US que aún no tengan instrucciones
-        //    asignadas (instructions_assigned_at IS NULL Y needs_instructions != FALSE).
-        const instructionsFilter = requireInstructions
-            ? `AND (
-                COALESCE(p.needs_instructions, TRUE) = FALSE
+        // 6. Instrucciones (tarea 1189): por DEFAULT las cajas PO Box pueden salir SIN
+        //    instrucciones —la caja viaja y espera el destino en CEDIS MTY—. Se exige
+        //    instrucciones para que aparezca en Control de Salidas SOLO si:
+        //      - el kill-switch global está prendido ($1 = TRUE), o
+        //      - la caja no tiene dueño conocido (u.id IS NULL: no sabemos su preferencia), o
+        //      - el cliente/asesor marcó el bloqueo (users.bloquear_envio_sin_instrucciones).
+        //    En esos casos la caja se oculta hasta tener instrucciones/dirección asignada.
+        const instructionsFilter = `AND (
+                ( $1::boolean = FALSE
+                  AND u.id IS NOT NULL
+                  AND COALESCE(u.bloquear_envio_sin_instrucciones, FALSE) = FALSE )
+                OR COALESCE(p.needs_instructions, TRUE) = FALSE
                 OR p.instructions_assigned_at IS NOT NULL
                 OR p.delivery_address_id IS NOT NULL
                 OR p.assigned_address_id IS NOT NULL
-              )`
-            : '';
+              )`;
 
         const result = await pool.query(`
             SELECT 
@@ -8036,9 +8116,9 @@ export const getOutboundReadyPackages = async (req: Request, res: Response): Pro
             -- que manda es desde cuándo las tiene. Ordenar por fecha de llegada,
             -- como antes, escondía abajo justo lo que más urgía.
             ORDER BY COALESCE(p.instructions_assigned_at, p.received_at, p.created_at) ASC
-        `);
-        
-        res.json({ packages: result.rows, require_instructions_to_load_pobox: requireInstructions });
+        `, [killSwitch]);
+
+        res.json({ packages: result.rows, require_instructions_to_load_pobox: killSwitch });
     } catch (error: any) {
         console.error('❌ Error obteniendo paquetes para salida:', error);
         res.status(500).json({ error: 'Error al obtener paquetes', details: error.message });

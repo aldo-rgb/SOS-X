@@ -174,7 +174,10 @@ import {
   notifyBulkMasterReception,
   cancelBulkMaster,
   getUnassignedPackages,
-  searchClients
+  searchClients,
+  getClientEnvioSinInstrucciones,
+  setClientEnvioSinInstrucciones,
+  setClientEnvioSinInstruccionesByAdvisor
 } from './packageController';
 import {
   uploadConstancia as csfUploadHandler,
@@ -2390,6 +2393,20 @@ app.get('/api/migrate/container-docs', async (_req: Request, res: Response) => {
       ALTER TABLE maritime_reception_drafts ADD COLUMN IF NOT EXISTS telex_pdf_filename TEXT;
     `);
     res.json({ success: true, message: 'Migraciones aplicadas correctamente: telex_release_pdf, bl_document_pdf, telex_pdf_url, telex_pdf_filename' });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// Migración (tarea 1189): bloqueo por cliente de envío-sin-instrucciones PO Box.
+app.get('/api/migrate/envio-sin-instrucciones', async (_req: Request, res: Response) => {
+  try {
+    await pool.query(`
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS bloquear_envio_sin_instrucciones BOOLEAN NOT NULL DEFAULT FALSE;
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS bloqueo_envio_set_by INTEGER;
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS bloqueo_envio_set_at TIMESTAMP;
+    `);
+    res.json({ success: true, message: 'Migración aplicada: bloquear_envio_sin_instrucciones (+ set_by/set_at) en users' });
   } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
   }
@@ -4972,6 +4989,10 @@ app.get('/api/packages/repack-instructions', authenticateToken, requireMinLevel(
 // Cierra el pick-up: valida el pago y marca la guía como entregada, con el
 // nombre de quien la recibió. El cobro en efectivo lo sigue haciendo
 // /api/admin/finance/confirm-payment, que ya deja el movimiento en caja.
+// Tarea 1189: el cliente prende/apaga "enviar mis cajas aunque no tengan instrucciones".
+app.get('/api/pobox/envio-auto', authenticateToken, getClientEnvioSinInstrucciones);
+app.patch('/api/pobox/envio-auto', authenticateToken, setClientEnvioSinInstrucciones);
+
 app.get('/api/pobox/entrega-mostrador', authenticateToken, requireMinLevel(ROLES.WAREHOUSE_OPS), poboxListarPendientesMostrador);
 // Caja chica de la sucursal Hidalgo TX: es la que corresponde a esta operación,
 // no la caja general de la empresa.
@@ -7783,6 +7804,8 @@ app.get('/api/advisor/clients/:clientId/wallet', authenticateToken, getClientWal
 // que el cliente entre a su app a liquidarlo no ocurre (tarea 468).
 app.post('/api/advisor/clients/:clientId/pay-credit', authenticateToken, payClientCredit);
 app.get('/api/advisor/clients/:clientId/addresses', authenticateToken, getAdvisorClientAddresses);
+// Tarea 1189: el asesor prende/apaga el bloqueo de envío-sin-instrucciones de su cliente.
+app.patch('/api/advisor/clients/:clientId/envio-auto', authenticateToken, setClientEnvioSinInstruccionesByAdvisor);
 app.post('/api/advisor/clients/:clientId/addresses', authenticateToken, createAdvisorClientAddress);
 app.put('/api/advisor/clients/:clientId/addresses/:addressId/default-for-service', authenticateToken, setAdvisorClientDefaultForService);
 app.delete('/api/advisor/clients/:clientId/addresses/:addressId', authenticateToken, deleteAdvisorClientAddress);

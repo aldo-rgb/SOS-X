@@ -363,8 +363,9 @@ export const getAdvisorClients = async (req: Request, res: Response): Promise<an
     }
 
     const clientsRes = await pool.query(`
-      SELECT 
+      SELECT
         u.id, u.full_name, u.email, u.phone, u.box_id,
+        COALESCE(u.bloquear_envio_sin_instrucciones, FALSE) AS bloquear_envio_sin_instrucciones,
         -- Referencia SAF- para fondear la cartera del cliente. El asesor es
         -- quien le pasa el dato cuando el cliente quiere abonar, y hasta ahora
         -- tenia que pedirla a mostrador porque no la veia en ninguna pantalla.
@@ -464,6 +465,8 @@ export const getAdvisorClients = async (req: Request, res: Response): Promise<an
         pendingPaymentCount: parseInt(c.pending_payment_count) || 0,
         pendingPaymentTotal: parseFloat(c.pending_payment_total) || 0,
         missingInstructionsCount: parseInt(c.missing_instructions_count) || 0,
+        // Tarea 1189: bloqueo de envío-sin-instrucciones (reempaque/pickup).
+        bloquearEnvioSinInstrucciones: c.bloquear_envio_sin_instrucciones === true,
         // La consulta ya traía la referencia SAF y este mapeo la dejaba fuera,
         // así que el recuadro para copiarla nunca se dibujaba en la app.
         referencia_saf: c.referencia_saf || null,
