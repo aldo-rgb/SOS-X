@@ -451,24 +451,26 @@ export const updateTdiShipment = async (req: Request, res: Response): Promise<an
     }
 
     // Tipo de producto → recalcula tarifa y precio de cada caja. Respeta la
-    // tarifa Start Up (plana ≤15 kg real): si la caja califica en su ruta, mantiene
-    // el precio plano en vez del per-kg del nuevo tipo de producto.
+    // tarifa Start Up (plana ≤15 kg COBRABLE): si la caja califica en su ruta,
+    // mantiene el precio plano en vez del per-kg del nuevo tipo de producto. El
+    // tramo se mide con el peso cobrable (air_chargeable_weight), no el real,
+    // igual que el cobro per-kg y el cotizador (tarea 1167).
     if (newTariff) {
       const ppk = await getTariffPerKg(client, routeId, newTariff);
       await client.query(
         `UPDATE packages p SET
            air_tariff_type = CASE
-             WHEN COALESCE(p.weight,0) > 0 AND COALESCE(p.weight,0) <= 15
-                  AND (SELECT price_usd FROM air_startup_tiers t WHERE t.route_id = $4 AND t.is_active = true AND p.weight >= t.min_weight AND p.weight <= t.max_weight LIMIT 1) IS NOT NULL
+             WHEN COALESCE(p.air_chargeable_weight, p.weight, 0) > 0 AND COALESCE(p.air_chargeable_weight, p.weight, 0) <= 15
+                  AND (SELECT price_usd FROM air_startup_tiers t WHERE t.route_id = $4 AND t.is_active = true AND COALESCE(p.air_chargeable_weight, p.weight, 0) >= t.min_weight AND COALESCE(p.air_chargeable_weight, p.weight, 0) <= t.max_weight LIMIT 1) IS NOT NULL
                THEN 'SU' ELSE $1 END,
            air_price_per_kg = CASE
-             WHEN COALESCE(p.weight,0) > 0 AND COALESCE(p.weight,0) <= 15
-                  AND (SELECT price_usd FROM air_startup_tiers t WHERE t.route_id = $4 AND t.is_active = true AND p.weight >= t.min_weight AND p.weight <= t.max_weight LIMIT 1) IS NOT NULL
+             WHEN COALESCE(p.air_chargeable_weight, p.weight, 0) > 0 AND COALESCE(p.air_chargeable_weight, p.weight, 0) <= 15
+                  AND (SELECT price_usd FROM air_startup_tiers t WHERE t.route_id = $4 AND t.is_active = true AND COALESCE(p.air_chargeable_weight, p.weight, 0) >= t.min_weight AND COALESCE(p.air_chargeable_weight, p.weight, 0) <= t.max_weight LIMIT 1) IS NOT NULL
                THEN 0 ELSE $2 END,
            air_sale_price = CASE
-             WHEN COALESCE(p.weight,0) > 0 AND COALESCE(p.weight,0) <= 15
-                  AND (SELECT price_usd FROM air_startup_tiers t WHERE t.route_id = $4 AND t.is_active = true AND p.weight >= t.min_weight AND p.weight <= t.max_weight LIMIT 1) IS NOT NULL
-               THEN (SELECT ROUND(price_usd, 2) FROM air_startup_tiers t WHERE t.route_id = $4 AND t.is_active = true AND p.weight >= t.min_weight AND p.weight <= t.max_weight LIMIT 1)
+             WHEN COALESCE(p.air_chargeable_weight, p.weight, 0) > 0 AND COALESCE(p.air_chargeable_weight, p.weight, 0) <= 15
+                  AND (SELECT price_usd FROM air_startup_tiers t WHERE t.route_id = $4 AND t.is_active = true AND COALESCE(p.air_chargeable_weight, p.weight, 0) >= t.min_weight AND COALESCE(p.air_chargeable_weight, p.weight, 0) <= t.max_weight LIMIT 1) IS NOT NULL
+               THEN (SELECT ROUND(price_usd, 2) FROM air_startup_tiers t WHERE t.route_id = $4 AND t.is_active = true AND COALESCE(p.air_chargeable_weight, p.weight, 0) >= t.min_weight AND COALESCE(p.air_chargeable_weight, p.weight, 0) <= t.max_weight LIMIT 1)
              WHEN $2 IS NULL THEN NULL
              ELSE ROUND($2 * COALESCE(p.air_chargeable_weight, p.weight, 0), 2) END,
            updated_at = NOW()
@@ -563,10 +565,15 @@ export const addTdiBox = async (req: Request, res: Response): Promise<any> => {
     let pricePerKg = await getTariffPerKg(client, routeId, tariffType);
     let salePrice = +(pricePerKg * billWeight).toFixed(2);
 
-    // 🚀 TDI Start Up: tarifa PLANA por rango de peso (peso REAL ≤ 15 kg). Aplica
+    // 🚀 TDI Start Up: tarifa PLANA por rango de peso (peso COBRABLE ≤ 15 kg). Aplica
     // ANTES que Logo/Genérico (per-kg) para AMBAS rutas (AIFA y TDI Express), si la
     // ruta tiene tiers configurados en air_startup_tiers. Se evalúa POR CAJA.
-    const startupWeight = gw > 0 ? gw : billWeight;
+    // El tramo se mide con el peso cobrable (billWeight = el mayor entre real y
+    // volumetrico), igual que el cobro per-kg y el cotizador (tarea 1167): una
+    // caja ligera pero voluminosa paga el tramo de su volumen. Antes iba por el
+    // peso real (gw) y una caja de 4.7kg reales / 7.65 cobrables caia en el
+    // tramo de $150 cuando le tocaban $250.
+    const startupWeight = billWeight > 0 ? billWeight : gw;
     if (routeId && startupWeight > 0 && startupWeight <= 15) {
       try {
         const su = await client.query(
