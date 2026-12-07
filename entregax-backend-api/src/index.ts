@@ -18089,6 +18089,16 @@ app.post('/api/packages/sync-from-entregax', authenticateToken, requireMinLevel(
     }
 
     console.log(`[sync-entregax] guia=${guia} service=${service} synced=${syncedFields.join(',')}`);
+    // LOGGING TEMPORAL (tarea 1181): si la sync dejó una guía PO Box con Paquete
+    // Express pagado sin flete sellado, lo registramos para identificar la ruta.
+    if (service !== 'maritimo' && service !== 'dhl') {
+      try {
+        const { logFleteCeroSiAplica } = await import('./packageController');
+        const idRes = await pool.query(
+          `SELECT id FROM packages WHERE UPPER(tracking_internal) = UPPER($1) LIMIT 1`, [guia]);
+        if (idRes.rows[0]?.id) await logFleteCeroSiAplica(pool, idRes.rows[0].id, 'sync-entregax');
+      } catch { /* no-op */ }
+    }
     return (res as any).json({ success: true, synced: syncedFields });
   } catch (err: any) {
     console.error('[sync-entregax]', err.message);

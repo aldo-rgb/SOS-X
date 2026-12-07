@@ -2882,6 +2882,11 @@ export const assignAdvisorShipmentInstructions = async (req: Request, res: Respo
         }
       }
       await guardarAdjuntos('PKG');
+      // LOGGING TEMPORAL (tarea 1181): cazar si quedó sin flete sellado.
+      try {
+        const { logFleteCeroSiAplica } = require('./packageController');
+        await logFleteCeroSiAplica(pool, shipmentId, 'assignAdvisorShipmentInstructions');
+      } catch { /* no-op */ }
     } else if (type === 'MAR') {
       const marCheck = await pool.query(`
         SELECT mo.id, mo.user_id FROM maritime_orders mo

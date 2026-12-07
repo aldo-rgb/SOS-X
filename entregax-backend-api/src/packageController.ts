@@ -80,6 +80,51 @@ export async function fleteDePqtxDeLaGuia(
     }
 }
 
+/**
+ * LOGGING TEMPORAL (tarea 1181). Tras asignar instrucciones, verifica si una guia
+ * PO Box con Paquete Express PAGADO quedo con national_shipping_cost en 0 (el flete
+ * no se sello). Si pasa, deja un warning identificando la RUTA (`origen`) para cazar
+ * cual handler deja el flete sin sellar. Quitar cuando se identifique la causa.
+ */
+export async function logFleteCeroSiAplica(
+    db: { query: (sql: string, params?: any[]) => Promise<any> },
+    packageId: number | string,
+    origen: string,
+): Promise<void> {
+    try {
+        const r = await db.query(
+            `SELECT tracking_internal, national_carrier, is_collect, national_shipping_cost, total_boxes, service_type::text AS svc
+               FROM packages WHERE id = $1`,
+            [packageId],
+        );
+        const p = r.rows[0];
+        if (!p) return;
+        const norm = String(p.national_carrier || '').toLowerCase().replace(/[_\s]+/g, '');
+        const esPqtxPagado = norm === 'paqueteexpress' && !p.is_collect;
+        if (p.svc === 'POBOX_USA' && esPqtxPagado && !(Number(p.national_shipping_cost) > 0)) {
+            console.warn(
+                `🩺 [FLETE-CERO][1181] origen=${origen} guia=${p.tracking_internal} ` +
+                `national_shipping_cost=${p.national_shipping_cost} cajas=${p.total_boxes} ` +
+                `collect=${p.is_collect} — Paquete Express pagado quedo SIN flete sellado`,
+            );
+            // Persistir para poder revisarlo con SQL (tabla creada al vuelo, temporal).
+            try {
+                await db.query(`CREATE TABLE IF NOT EXISTS flete_cero_log_1181 (
+                    id SERIAL PRIMARY KEY, package_id INTEGER, tracking TEXT, origen TEXT,
+                    national_carrier TEXT, national_shipping_cost NUMERIC, total_boxes INTEGER,
+                    created_at TIMESTAMP DEFAULT NOW())`);
+                await db.query(
+                    `INSERT INTO flete_cero_log_1181 (package_id, tracking, origen, national_carrier, national_shipping_cost, total_boxes)
+                     VALUES ($1,$2,$3,$4,$5,$6)`,
+                    [packageId, p.tracking_internal, origen, p.national_carrier, p.national_shipping_cost, p.total_boxes],
+                );
+            } catch (e: any) { console.warn('[FLETE-CERO][1181] no se pudo persistir:', e?.message); }
+        }
+    } catch (e: any) {
+        console.warn('[FLETE-CERO][1181] no se pudo verificar:', e?.message);
+    }
+}
+
 const INSTRUYEN_POR_OTRO = new Set([
     // los que ya estaban
     'admin', 'super_admin', 'superadmin', 'ops_mx', 'ops_usa', 'ops_usa_pobox',
@@ -6426,8 +6471,11 @@ export const assignDeliveryInstructions = async (req: Request, res: Response) =>
 
         console.log(`✅ Instrucciones asignadas a ${result.rows[0].tracking_internal}`);
 
-        res.json({ 
-            success: true, 
+        // LOGGING TEMPORAL (tarea 1181): cazar si quedó sin flete sellado.
+        await logFleteCeroSiAplica(pool, result.rows[0].id, 'assignDeliveryInstructions');
+
+        res.json({
+            success: true,
             message: isPickup ? 'Paquete listo para recoger en sucursal' : 'Instrucciones de entrega guardadas',
             packageId: result.rows[0].id,
             tracking: result.rows[0].tracking_internal
@@ -8950,6 +8998,9 @@ export const bulkAssignDelivery = async (req: Request, res: Response): Promise<a
       if (facturaUrl) console.log(`  📄 Factura: ${facturaUrl}`);
       if (constanciaUrl) console.log(`  📄 Constancia: ${constanciaUrl}`);
       if (guiaExternaUrl) console.log(`  📄 Guía externa: ${guiaExternaUrl}`);
+
+      // LOGGING TEMPORAL (tarea 1181): cazar guías que quedaron sin flete sellado.
+      for (const pid of pkgIds) { await logFleteCeroSiAplica(pool, pid, 'bulkAssignDelivery'); }
 
       return res.json({
         success: true,
