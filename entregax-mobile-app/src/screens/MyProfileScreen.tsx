@@ -78,6 +78,14 @@ export default function MyProfileScreen({ navigation, route }: Props) {
   const { gexEnabled } = usePaymentStatus();
   const [gexAutoEnabled, setGexAutoEnabled] = useState(false);
   const [gexAutoLoading, setGexAutoLoading] = useState(false);
+
+  // Tarea 1189: "enviar mis cajas aunque no tengan instrucciones".
+  // bloqueado=false (default) -> la caja viaja y espera el destino en MTY.
+  // bloqueado=true            -> exige instrucciones antes de que salga (reempaque/pickup).
+  const [envioSinInstrBloqueado, setEnvioSinInstrBloqueado] = useState<boolean>(
+    !!(initialUser as any)?.bloquear_envio_sin_instrucciones
+  );
+  const [envioSinInstrLoading, setEnvioSinInstrLoading] = useState(false);
   const [gexPolicyModalVisible, setGexPolicyModalVisible] = useState(false);
   const [gexPolicyScrolled, setGexPolicyScrolled] = useState(false);
   const [gexPolicyAccepted, setGexPolicyAccepted] = useState(false);
@@ -222,6 +230,7 @@ export default function MyProfileScreen({ navigation, route }: Props) {
   useEffect(() => {
     fetchProfilePhoto();
     fetchGexAutoConfig();
+    fetchEnvioSinInstrConfig();
     fetchNotifPrefs();
     if (!isClient) fetchEmployeeData();
     // Obtener phone_verified directamente del perfil (no depender del user object de nav)
@@ -285,6 +294,44 @@ export default function MyProfileScreen({ navigation, route }: Props) {
       }
     } catch (error) {
       console.log('Error fetching GEX config:', error);
+    }
+  };
+
+  const fetchEnvioSinInstrConfig = async () => {
+    try {
+      const response = await fetch(`${API_URL}/api/pobox/envio-auto`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (response.ok) {
+        const data = await response.json();
+        setEnvioSinInstrBloqueado(!!data.bloquear);
+      }
+    } catch (error) {
+      console.log('Error fetching envio-auto config:', error);
+    }
+  };
+
+  // permitir=true  -> las cajas pueden salir sin instrucciones (guardamos bloquear=false)
+  // permitir=false -> bloquear: exigir instrucciones (guardamos bloquear=true)
+  const handleToggleEnvioSinInstr = async (permitir: boolean) => {
+    const bloquear = !permitir;
+    setEnvioSinInstrLoading(true);
+    setEnvioSinInstrBloqueado(bloquear); // optimista
+    try {
+      const response = await fetch(`${API_URL}/api/pobox/envio-auto`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ bloquear }),
+      });
+      if (!response.ok) throw new Error('fallo');
+      Alert.alert('✅', permitir
+        ? 'Tus cajas podrán salir a tránsito sin esperar instrucciones. El destino se captura al llegar a Monterrey.'
+        : 'Listo. Tus cajas esperarán a que les pongas instrucciones antes de salir.');
+    } catch (error) {
+      setEnvioSinInstrBloqueado(!bloquear); // revertir
+      Alert.alert('Error', 'No se pudo actualizar la configuración');
+    } finally {
+      setEnvioSinInstrLoading(false);
     }
   };
 
@@ -1290,6 +1337,30 @@ export default function MyProfileScreen({ navigation, route }: Props) {
                   onValueChange={handleToggleGexAuto}
                   trackColor={{ false: '#ddd', true: ORANGE + '80' }}
                   thumbColor={gexAutoEnabled ? ORANGE : '#f4f3f4'}
+                />
+              </View>
+            )}
+
+            {/* Envío sin instrucciones (tarea 1189) — SOLO clientes. Prendido por
+                default: la caja viaja a Monterrey sin esperar instrucciones y el
+                destino se captura al llegar. Apagarlo sirve para reempaque/pickup. */}
+            {isClient && (
+              <View style={styles.menuItem}>
+                <Ionicons name="rocket-outline" size={24} color={ORANGE} />
+                <View style={styles.menuItemContent}>
+                  <Text style={styles.menuItemTitle}>🚚 Enviar sin instrucciones</Text>
+                  <Text style={styles.menuItemSubtitle}>
+                    {envioSinInstrBloqueado
+                      ? 'Apagado: tus cajas esperan instrucciones antes de salir'
+                      : 'Encendido: tus cajas viajan a MTY y el destino se captura al llegar'}
+                  </Text>
+                </View>
+                <Switch
+                  value={!envioSinInstrBloqueado}
+                  disabled={envioSinInstrLoading}
+                  onValueChange={handleToggleEnvioSinInstr}
+                  trackColor={{ false: '#ddd', true: ORANGE + '80' }}
+                  thumbColor={!envioSinInstrBloqueado ? ORANGE : '#f4f3f4'}
                 />
               </View>
             )}
