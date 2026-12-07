@@ -5,6 +5,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import * as Clipboard from 'expo-clipboard';
 import { API_URL } from '../services/api';
 import { waPhone } from '../utils/waLink';
 
@@ -100,6 +101,17 @@ export default function AdvisorPackageDetailScreen({ navigation, route }: any) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [photoModal, setPhotoModal] = useState(false);
+  // Copiar guía (tarea 1105): en móvil el texto no es seleccionable por defecto.
+  const [copiado, setCopiado] = useState<string | null>(null);
+  const copiarGuia = async (texto?: string | null) => {
+    const t = String(texto || '').trim();
+    if (!t || t === '—') return;
+    try {
+      await Clipboard.setStringAsync(t);
+      setCopiado(t);
+      setTimeout(() => setCopiado((c) => (c === t ? null : c)), 1500);
+    } catch { /* no-op */ }
+  };
 
   useEffect(() => {
     fetchDetail();
@@ -190,8 +202,10 @@ export default function AdvisorPackageDetailScreen({ navigation, route }: any) {
 
           {/* Guías */}
           <Section title="Guías" icon="barcode-outline">
-            <InfoRow label="Guía Interna" value={pkg.tracking_internal || '—'} mono />
-            <InfoRow label="Guía Proveedor / Origen" value={pkg.tracking_provider || '—'} mono />
+            <InfoRow label="Guía Interna" value={pkg.tracking_internal || '—'} mono
+              copyable onCopy={copiarGuia} copied={copiado === (pkg.tracking_internal || '')} />
+            <InfoRow label="Guía Proveedor / Origen" value={pkg.tracking_provider || '—'} mono
+              copyable onCopy={copiarGuia} copied={copiado === (pkg.tracking_provider || '')} />
             {pkg.origin_carrier ? <InfoRow label="Transportista" value={pkg.origin_carrier} /> : null}
           </Section>
 
@@ -253,7 +267,10 @@ export default function AdvisorPackageDetailScreen({ navigation, route }: any) {
                   .filter(Boolean).join('  ·  ');
                 return (
                   <View key={c.id} style={styles.childRow}>
-                    <Text style={styles.childTracking} numberOfLines={1}>{c.tracking || '—'}</Text>
+                    <TouchableOpacity style={styles.copyValueWrap} activeOpacity={0.6} onPress={() => copiarGuia(c.tracking)}>
+                      <Text selectable style={[styles.childTracking, styles.copyFlexValue]} numberOfLines={1}>{c.tracking || '—'}</Text>
+                      <Ionicons name={copiado === (c.tracking || '') ? 'checkmark-circle' : 'copy-outline'} size={16} color={copiado === (c.tracking || '') ? '#2E7D32' : ORANGE} style={{ marginLeft: 6 }} />
+                    </TouchableOpacity>
                     <Text style={styles.childMeta}>{meta || '—'}</Text>
                   </View>
                 );
@@ -314,11 +331,25 @@ function Section({ title, icon, children }: { title: string; icon: string; child
   );
 }
 
-function InfoRow({ label, value, mono, highlight }: { label: string; value: string; mono?: boolean; highlight?: boolean }) {
+function InfoRow({ label, value, mono, highlight, copyable, onCopy, copied }: { label: string; value: string; mono?: boolean; highlight?: boolean; copyable?: boolean; onCopy?: (v: string) => void; copied?: boolean }) {
+  const canCopy = !!copyable && !!value && value !== '—';
+  if (canCopy) {
+    return (
+      <View style={styles.infoRow}>
+        <Text style={styles.infoLabel}>{label}</Text>
+        <TouchableOpacity style={styles.copyValueWrap} activeOpacity={0.6} onPress={() => onCopy?.(value)}>
+          <Text selectable style={[styles.infoValue, styles.copyFlexValue, mono && styles.monoValue, highlight && styles.highlightValue]} numberOfLines={2}>
+            {value}
+          </Text>
+          <Ionicons name={copied ? 'checkmark-circle' : 'copy-outline'} size={16} color={copied ? '#2E7D32' : ORANGE} style={{ marginLeft: 6 }} />
+        </TouchableOpacity>
+      </View>
+    );
+  }
   return (
     <View style={styles.infoRow}>
       <Text style={styles.infoLabel}>{label}</Text>
-      <Text style={[styles.infoValue, mono && styles.monoValue, highlight && styles.highlightValue]} numberOfLines={2}>
+      <Text selectable style={[styles.infoValue, mono && styles.monoValue, highlight && styles.highlightValue]} numberOfLines={2}>
         {value}
       </Text>
     </View>
@@ -381,6 +412,8 @@ const styles = StyleSheet.create({
   },
   infoLabel: { fontSize: 13, color: '#888', flex: 1 },
   infoValue: { fontSize: 13, color: BLACK, fontWeight: '600', flex: 2, textAlign: 'right' },
+  copyValueWrap: { flex: 2, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end' },
+  copyFlexValue: { flex: 0, flexShrink: 1 },
   monoValue: { fontFamily: 'Courier', fontSize: 12 },
   highlightValue: { color: ORANGE },
   childRow: { paddingVertical: 7, borderBottomWidth: 1, borderBottomColor: '#F5F5F5' },
