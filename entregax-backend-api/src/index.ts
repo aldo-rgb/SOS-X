@@ -634,6 +634,7 @@ import {
 import {
   getAdvisorDashboard,
   getAdvisorClients,
+  claimClientAsAdvisor,
   saveAdvisorNote,
   getAdvisorShipments,
   getAdvisorCommissions,
@@ -7798,6 +7799,7 @@ app.get('/api/advisor/tarifas-compartir', authenticateToken, async (req: Request
 
 
 app.get('/api/advisor/clients', authenticateToken, getAdvisorClients);
+app.post('/api/advisor/clients/claim', authenticateToken, claimClientAsAdvisor);
 app.get('/api/advisor/clients/:clientId/wallet', authenticateToken, getClientWallet);
 // El asesor liquida credito de SU cliente con el saldo a favor de este. El
 // efectivo se recibe en ventanilla y se abona al monedero desde aca; esperar a

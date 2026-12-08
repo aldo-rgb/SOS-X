@@ -83,6 +83,11 @@ export default function AdvisorClientsScreen({ navigation, route }: any) {
   const [filter, setFilter] = useState<string>(initialFilter || 'all');
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(true);
+  // Enlazar un cliente ya registrado que quedó sin asesor (tarea 1124)
+  const [linkModal, setLinkModal] = useState(false);
+  const [linkBoxId, setLinkBoxId] = useState('');
+  const [linkPhone, setLinkPhone] = useState('');
+  const [linking, setLinking] = useState(false);
 
   const [instrEnabled, setInstrEnabled] = useState(true);
 
@@ -552,6 +557,39 @@ export default function AdvisorClientsScreen({ navigation, route }: any) {
   const onRefresh = () => { setRefreshing(true); setPage(1); loadClients(true); };
   const loadMore = () => { if (!loading && hasMore) { setPage(prev => prev + 1); loadClients(); } };
 
+  // Enlazar un cliente ya registrado (que quedó sin asesor) por Box ID o teléfono
+  const claimClient = async () => {
+    const boxId = linkBoxId.trim();
+    const phone = linkPhone.trim();
+    if (!boxId && !phone) {
+      Alert.alert('Falta un dato', 'Escribe el número de casillero (Box ID) o el teléfono del cliente.');
+      return;
+    }
+    setLinking(true);
+    try {
+      const res = await fetch(`${API_URL}/api/advisor/clients/claim`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ boxId: boxId || undefined, phone: phone || undefined }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        Alert.alert('No se pudo enlazar', data?.error || 'Intenta de nuevo.');
+        return;
+      }
+      setLinkModal(false);
+      setLinkBoxId('');
+      setLinkPhone('');
+      Alert.alert('Listo', data?.message || 'Cliente enlazado a tu cartera.');
+      setPage(1);
+      loadClients(true);
+    } catch {
+      Alert.alert('Error', 'No se pudo conectar. Revisa tu internet e intenta de nuevo.');
+    } finally {
+      setLinking(false);
+    }
+  };
+
   // ─── Address Management ───
   const openAddressModal = async (client: Client) => {
     setAddrClient(client);
@@ -810,7 +848,13 @@ export default function AdvisorClientsScreen({ navigation, route }: any) {
           <Ionicons name="arrow-back" size={24} color="#fff" />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>{subAdvisorName ? `Clientes de ${subAdvisorName.split(' ')[0]}` : 'Mis Clientes'}</Text>
-        <Text style={styles.clientCount}>{clients.length} clientes</Text>
+        {!subAdvisorId ? (
+          <TouchableOpacity onPress={() => setLinkModal(true)} style={styles.backButton} accessibilityLabel="Enlazar cliente">
+            <Ionicons name="person-add" size={22} color="#fff" />
+          </TouchableOpacity>
+        ) : (
+          <Text style={styles.clientCount}>{clients.length} clientes</Text>
+        )}
       </View>
 
       <View style={styles.searchContainer}>
@@ -1793,6 +1837,43 @@ export default function AdvisorClientsScreen({ navigation, route }: any) {
           )}
         </View>
       </Modal>
+
+      {/* Enlazar cliente por Box ID o teléfono (tarea 1124) */}
+      <Modal visible={linkModal} transparent animationType="fade" onRequestClose={() => { if (!linking) setLinkModal(false); }}>
+        <View style={styles.linkOverlay}>
+          <View style={styles.linkCard}>
+            <Text style={styles.linkTitle}>Enlazar cliente</Text>
+            <Text style={styles.linkSub}>
+              Si tu cliente se registró sin tu código y no aparece en tu cartera, enlázalo aquí con su número de casillero o su teléfono.
+            </Text>
+            <TextInput
+              style={styles.linkInput}
+              placeholder="Número de casillero (ej. S1234)"
+              autoCapitalize="characters"
+              value={linkBoxId}
+              onChangeText={setLinkBoxId}
+              placeholderTextColor="#999"
+            />
+            <Text style={styles.linkOr}>o</Text>
+            <TextInput
+              style={styles.linkInput}
+              placeholder="Teléfono del cliente"
+              keyboardType="phone-pad"
+              value={linkPhone}
+              onChangeText={setLinkPhone}
+              placeholderTextColor="#999"
+            />
+            <View style={styles.linkBtnRow}>
+              <TouchableOpacity style={[styles.linkBtn, styles.linkBtnGhost]} onPress={() => { if (!linking) { setLinkModal(false); setLinkBoxId(''); setLinkPhone(''); } }} disabled={linking}>
+                <Text style={styles.linkBtnGhostText}>Cancelar</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={[styles.linkBtn, styles.linkBtnPrimary]} onPress={claimClient} disabled={linking}>
+                {linking ? <ActivityIndicator size="small" color="#fff" /> : <Text style={styles.linkBtnPrimaryText}>Enlazar</Text>}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -1856,6 +1937,18 @@ const styles = StyleSheet.create({
   carrierChipIcon: { width: 16, height: 16, resizeMode: 'contain' },
   saveBtn: { backgroundColor: PURPLE, borderRadius: 8, paddingVertical: 12, alignItems: 'center', marginTop: 8 },
   saveBtnText: { color: '#fff', fontWeight: '700', fontSize: 14 },
+  linkOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', paddingHorizontal: 24 },
+  linkCard: { backgroundColor: '#fff', borderRadius: 16, padding: 20 },
+  linkTitle: { fontSize: 18, fontWeight: '800', color: '#111', marginBottom: 6 },
+  linkSub: { fontSize: 13, color: '#555', marginBottom: 16, lineHeight: 18 },
+  linkInput: { borderWidth: 1, borderColor: '#ddd', borderRadius: 10, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15, color: '#111' },
+  linkOr: { textAlign: 'center', color: '#999', fontSize: 12, fontWeight: '700', marginVertical: 8 },
+  linkBtnRow: { flexDirection: 'row', gap: 10, marginTop: 18 },
+  linkBtn: { flex: 1, borderRadius: 10, paddingVertical: 13, alignItems: 'center', justifyContent: 'center' },
+  linkBtnGhost: { backgroundColor: '#F2F2F2' },
+  linkBtnGhostText: { color: '#555', fontWeight: '700', fontSize: 15 },
+  linkBtnPrimary: { backgroundColor: ORANGE },
+  linkBtnPrimaryText: { color: '#fff', fontWeight: '800', fontSize: 15 },
 });
 
 // Estilos del formulario de nueva dirección

@@ -3564,3 +3564,98 @@ export const payClientCredit = async (req: Request, res: Response): Promise<any>
     cx.release();
   }
 };
+
+// ============================================================================
+// POST /api/advisor/clients/claim  — enlazar un cliente YA REGISTRADO al asesor
+// ----------------------------------------------------------------------------
+// Resuelve la queja recurrente (tarea 1124): cuando un cliente se registra sin
+// que el código de asesor llegue al formulario (el link pierde el ?ref al
+// instalar la app, o el cliente deja el campo vacío), queda sin asesor. Antes
+// solo Dirección/CRM podía re-enlazar a mano. Ahora el propio asesor lo liga
+// por Box ID o teléfono desde su panel.
+//
+// Candado anti-robo (comisiones): si el cliente YA tiene un asesor DISTINTO, NO
+// se reasigna — eso lo decide Dirección. Solo se permite enlazar clientes sin
+// asesor (advisor_id NULL) o que ya son de este mismo asesor (idempotente).
+// Se setea advisor_id (el vínculo asesor↔cliente, igual que el registro normal);
+// referred_by_id NO se toca (es el sistema de referidos $500 entre clientes).
+// ============================================================================
+export const claimClientAsAdvisor = async (req: Request, res: Response): Promise<any> => {
+  try {
+    const advisorId = getAdvisorId(req);
+    if (!advisorId) return res.status(401).json({ error: 'No autenticado' });
+
+    // Solo asesores / sub-asesores pueden enlazar
+    const me = await pool.query(`SELECT id, role, full_name FROM users WHERE id = $1`, [advisorId]);
+    const myRole = me.rows[0]?.role;
+    if (!['advisor', 'sub_advisor'].includes(myRole)) {
+      return res.status(403).json({ error: 'Solo un asesor puede enlazar clientes' });
+    }
+
+    const boxIdRaw = typeof req.body?.boxId === 'string' ? req.body.boxId.trim() : '';
+    const phoneRaw = typeof req.body?.phone === 'string' ? req.body.phone.trim() : '';
+    if (!boxIdRaw && !phoneRaw) {
+      return res.status(400).json({ error: 'Indica el número de casillero (Box ID) o el teléfono del cliente.' });
+    }
+
+    // Resolver al cliente por Box ID (exacto) o por los últimos 10 dígitos del teléfono
+    let client: any = null;
+    if (boxIdRaw) {
+      const r = await pool.query(
+        `SELECT id, full_name, box_id, phone, role, advisor_id FROM users WHERE UPPER(TRIM(box_id)) = $1 LIMIT 1`,
+        [boxIdRaw.toUpperCase()]
+      );
+      client = r.rows[0] || null;
+    }
+    if (!client && phoneRaw) {
+      const last10 = phoneRaw.replace(/\D/g, '').slice(-10);
+      if (last10.length >= 10) {
+        const r = await pool.query(
+          `SELECT id, full_name, box_id, phone, role, advisor_id FROM users
+            WHERE length(regexp_replace(COALESCE(phone,''),'\\D','','g')) >= 10
+              AND right(regexp_replace(COALESCE(phone,''),'\\D','','g'), 10) = $1
+              AND role = 'client'
+            LIMIT 1`,
+          [last10]
+        );
+        client = r.rows[0] || null;
+      }
+    }
+
+    if (!client) {
+      return res.status(404).json({ error: 'No encontré un cliente con ese casillero o teléfono. Verifica el dato.' });
+    }
+    if (client.role !== 'client') {
+      return res.status(400).json({ error: 'Ese registro no es un cliente.' });
+    }
+
+    // Candado anti-robo: ya tiene OTRO asesor
+    if (client.advisor_id && Number(client.advisor_id) !== Number(advisorId)) {
+      return res.status(409).json({
+        error: 'Ese cliente ya está asignado a otro asesor. Si es un error, escríbele a Dirección para reasignarlo.',
+        errorCode: 'ALREADY_ASSIGNED',
+      });
+    }
+
+    // Idempotente: ya es mío
+    if (Number(client.advisor_id) === Number(advisorId)) {
+      return res.json({
+        ok: true, alreadyMine: true,
+        client: { id: client.id, boxId: client.box_id, fullName: client.full_name },
+        message: 'Ese cliente ya está enlazado contigo.',
+      });
+    }
+
+    await pool.query(`UPDATE users SET advisor_id = $1 WHERE id = $2`, [advisorId, client.id]);
+    console.log(`[ASESOR-CLAIM] asesor ${advisorId} enlazó al cliente ${client.box_id} (id ${client.id})`);
+
+    return res.json({
+      ok: true,
+      client: { id: client.id, boxId: client.box_id, fullName: client.full_name },
+      message: `Listo, ${client.box_id} quedó enlazado a tu cartera.`,
+    });
+  } catch (e: any) {
+    console.error('[ASESOR-CLAIM] error:', e?.message);
+    return res.status(500).json({ error: 'No se pudo enlazar al cliente. Intenta de nuevo.' });
+  }
+};

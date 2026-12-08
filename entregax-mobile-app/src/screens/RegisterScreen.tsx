@@ -144,7 +144,38 @@ export default function RegisterScreen({ navigation, route }: RegisterScreenProp
     password.length >= 6 &&
     password === confirmPassword;
 
+  // Paso consciente "¿Quién te invitó?" (tarea 1124): el código de asesor se
+  // perdía en silencio cuando el deep link no traía el ?ref o el cliente dejaba
+  // el campo vacío, y quedaba sin asesor. Ahora, si no hay código, se obliga a
+  // una decisión explícita; y si escribió un código inválido, no se deja pasar.
   const handleRegister = async () => {
+    if (!isFormValid) {
+      Alert.alert('Error', RT.errFill);
+      return;
+    }
+    const code = referralCode.trim();
+    if (code.length > 0 && codeValidation && codeValidation.valid === false) {
+      Alert.alert(
+        'Código no reconocido',
+        'El código que ingresaste no corresponde a ningún asesor o amigo. Revísalo, o bórralo para continuar sin código.'
+      );
+      return;
+    }
+    if (code.length === 0) {
+      Alert.alert(
+        '¿Quién te invitó?',
+        'Si un asesor te recomendó, ingresa su código para que te atienda. Si nadie te invitó, puedes continuar.',
+        [
+          { text: 'Ingresar código', style: 'cancel' },
+          { text: 'Continuar sin asesor', style: 'destructive', onPress: () => { void doRegister(); } },
+        ]
+      );
+      return;
+    }
+    void doRegister();
+  };
+
+  const doRegister = async () => {
     if (!isFormValid) {
       Alert.alert('Error', RT.errFill);
       return;
