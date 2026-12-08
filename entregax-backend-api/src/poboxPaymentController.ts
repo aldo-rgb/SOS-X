@@ -243,6 +243,36 @@ const checkDuplicatePackagesInOrders = async (packageIds: number[], userId: numb
         reference: r.payment_reference,
         tracking: r.tracking || undefined,
     }));
+
+    // Guías YA PAGADAS (sin deuda): tampoco se debe generar otra orden para
+    // algo que ya se pagó. El chequeo de arriba solo mira órdenes PENDIENTES,
+    // así que si la guía se pagó por una orden ya 'completed'/'paid', una
+    // segunda orden abandonada quedaba viva como 'pending' y el cliente la veía
+    // como por pagar (TKT-2026-4142: una orden PayPal nunca capturada seguía
+    // apareciendo tras pagarse el paquete por otra orden). Se excluyen igual que
+    // los duplicados y se devuelve la referencia de la orden que SÍ la pagó.
+    try {
+        const pagadas = await pool.query(`
+            SELECT p.id AS package_id, p.tracking_internal AS tracking,
+                   (SELECT o.payment_reference FROM pobox_payments o
+                     WHERE o.status IN ('paid', 'completed')
+                       AND o.package_ids @> to_jsonb(ARRAY[p.id])
+                     ORDER BY o.paid_at DESC NULLS LAST LIMIT 1) AS reference
+              FROM packages p
+             WHERE p.id = ANY($2::int[]) AND p.user_id = $1
+               AND COALESCE(p.client_paid, false) = true
+               AND COALESCE(p.saldo_pendiente, 0) = 0
+               AND COALESCE(p.payment_status::text, '') = 'paid'
+        `, [userId, packageIds]);
+        for (const r of pagadas.rows) {
+            const pid = Number(r.package_id);
+            if (duplicates.some((d) => Number(d.packageId) === pid)) continue;
+            duplicates.push({ packageId: pid, reference: r.reference || 'orden ya pagada', tracking: r.tracking || undefined });
+        }
+    } catch (paidErr) {
+        console.warn('⚠️ No se pudo revisar guías ya pagadas:', paidErr);
+    }
+
     return { hasDuplicates: duplicates.length > 0, duplicates };
 };
 
@@ -364,7 +394,7 @@ export const createPoboxPaypalPayment = async (req: Request, res: Response): Pro
             const refs = [...new Set(dupCheck.duplicates.map(d => d.reference))].join(', ');
             return res.status(400).json({ 
                 error: 'Paquetes ya en orden de pago',
-                message: `Algunos paquetes ya están en una orden de pago pendiente (${refs}). Cancela o paga esa orden primero.`,
+                message: `Algunos paquetes ya están en otra orden o ya fueron pagados (${refs}). Revisa esa orden antes de volver a pagar.`,
                 duplicates: dupCheck.duplicates
             });
         }
@@ -823,7 +853,7 @@ export const createPoboxOpenpayPayment = async (req: Request, res: Response): Pr
             const refs = [...new Set(dupCheck.duplicates.map(d => d.reference))].join(', ');
             return res.status(400).json({ 
                 error: 'Paquetes ya en orden de pago',
-                message: `Algunos paquetes ya están en una orden de pago pendiente (${refs}). Cancela o paga esa orden primero.`,
+                message: `Algunos paquetes ya están en otra orden o ya fueron pagados (${refs}). Revisa esa orden antes de volver a pagar.`,
                 duplicates: dupCheck.duplicates
             });
         }
@@ -1092,7 +1122,7 @@ export const createPoboxCashPayment = async (req: AuthRequest, res: Response): P
             const dupRefs = [...new Set(dupCheck.duplicates.map(d => d.reference))];
             return res.status(400).json({
                 error: 'Todos los paquetes ya están en otra orden de pago',
-                message: `Todos los paquetes seleccionados ya están en órdenes pendientes (${dupRefs.join(', ')}). Cancela o paga esa orden primero.`,
+                message: `Todos los paquetes seleccionados ya están en otra orden o ya fueron pagados (${dupRefs.join(", ")}). Revisa esa orden antes de volver a pagar.`,
                 duplicates: dupCheck.duplicates,
             });
         }
