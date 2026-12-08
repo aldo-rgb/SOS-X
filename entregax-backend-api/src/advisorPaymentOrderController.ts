@@ -1234,7 +1234,15 @@ export const getAdvisorPaymentOrderDetail = async (req: Request, res: Response):
         // guias manda la conversion de abajo, con el TC de la orden.
         const ventaGuardadaMxn = (g: any): number => {
           const enDolares = (parseFloat(g?.air_sale_price) || 0) > 0;
-          const saldo = enDolares ? 0 : (parseFloat(g.saldo_pendiente) || 0);
+          // En aereo/TDI el precio del renglon vive en air_sale_price (USD). En
+          // esas guias assigned_cost_mxn y saldo_pendiente pueden traer OTRA cosa
+          // -el flete nacional quedo guardado en la caja ($400)- asi que NO se usan
+          // como venta: manda ventaAereaMxn (usd x TC), igual que el historial del
+          // cliente. Antes el primer renglon de una orden aerea salia con el flete
+          // ($400) en vez de su precio real, y el ultimo renglon absorbia el resto
+          // (tarea 1188).
+          if (enDolares) return parseFloat(g.pobox_service_cost) || 0;
+          const saldo = parseFloat(g.saldo_pendiente) || 0;
           return (g.is_master && children.length > 0)
             ? (parseFloat(g.assigned_cost_mxn) || parseFloat(g.pobox_service_cost) || saldo || 0)
             : (parseFloat(g.pobox_service_cost) || parseFloat(g.assigned_cost_mxn) || saldo || 0);
@@ -1304,10 +1312,16 @@ export const getAdvisorPaymentOrderDetail = async (req: Request, res: Response):
           air_usd: ventaGuardadaMxn(m) > 0 ? 0 : (parseFloat(m.air_sale_price) || 0),
           exchange_rate: parseFloat(tc) || 18.5,
           children: children.map((c: any) => {
+            // Misma regla aerea que el master: si la caja cobra en dolares, su
+            // precio es air_sale_price x TC, no assigned_cost_mxn/saldo (que en
+            // aereo pueden traer el flete) (tarea 1188).
+            const hijaEnDolares = (parseFloat(c.air_sale_price) || 0) > 0;
             const ventaHijaMxn = isRepack
               ? 0
-              : (parseFloat(c.pobox_service_cost) || parseFloat(c.assigned_cost_mxn)
-                 || parseFloat(c.saldo_pendiente) || ventaAereaMxn(c));
+              : (hijaEnDolares
+                  ? (parseFloat(c.pobox_service_cost) || ventaAereaMxn(c))
+                  : (parseFloat(c.pobox_service_cost) || parseFloat(c.assigned_cost_mxn)
+                     || parseFloat(c.saldo_pendiente) || ventaAereaMxn(c)));
             return ({
             // Cada caja con el SUYO: dos cajas de la misma guia pueden haberse
             // costeado en dias distintos, y entonces el TC del master no
@@ -1572,7 +1586,14 @@ export const getAdvisorPaymentOrderDetail = async (req: Request, res: Response):
         (a: number, i: any) => a + ((Number(i.air_usd) || 0) > 0 ? 0 : (Number(i.venta_mxn) || 0)), 0);
       const porRepartir = (Number(cost_breakdown.pobox) || montoBrutoOrden) - yaEnPesos;
       const tcDeLaOrden = dolares > 0 ? porRepartir / dolares : 0;
-      if (tcDeLaOrden > 5 && tcDeLaOrden < 50) {
+      // Con TC sellado (ordenes desde 20-nov-2026) cada renglon aereo ya quedo en
+      // air_sale_price x ese TC -el precio con el que se cotizo y el que enseña el
+      // historial del cliente-. Repartir aqui el "pobox" (total menos flete) lo
+      // recalculaba a un TC derivado mas bajo y bajaba el precio por caja; el
+      // flete aereo va incluido, no se resta. Solo se reparte cuando la orden NO
+      // trae TC sellado -las de antes del 20-nov-2026, donde el TC se deriva del
+      // propio monto- (tarea 1188).
+      if (tcDeLaOrden > 5 && tcDeLaOrden < 50 && !(tcSellado > 0)) {
         let acumulado = 0;
         renglonesEnDolares.forEach((i: any, idx: number) => {
           const parte = idx === renglonesEnDolares.length - 1
