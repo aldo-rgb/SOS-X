@@ -35,7 +35,7 @@ import {
   RadioButton,
 } from 'react-native-paper';
 import { WebView } from 'react-native-webview';
-import { isAllowedUrl } from '../utils/webviewSafety';
+import { isAllowedPaymentNavigation } from '../utils/webviewSafety';
 import { buildPaypalErrorDisplay } from '../utils/paypalErrorMessages';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RouteProp } from '@react-navigation/native';
@@ -631,8 +631,8 @@ export default function PaymentSummaryScreen({ route, navigation }: PaymentSumma
             <WebView
               source={{ uri: approvalUrl }}
               onNavigationStateChange={handleWebViewNavigation}
-              originWhitelist={['https://*.paypal.com', 'https://paypal.com', 'https://*.openpay.mx', 'https://openpay.mx', 'https://api.entregax.app', 'https://sos-x-production.up.railway.app']}
-              onShouldStartLoadWithRequest={(req) => isAllowedUrl(req.url)}
+              originWhitelist={['https://*']}
+              onShouldStartLoadWithRequest={(req) => isAllowedPaymentNavigation(req.url)}
               setSupportMultipleWindows={false}
               allowsLinkPreview={false}
               startInLoadingState

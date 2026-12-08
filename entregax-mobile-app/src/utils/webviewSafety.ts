@@ -36,6 +36,31 @@ export function isAllowedUrl(url: string): boolean {
 }
 
 /**
+ * Gate de navegación para el WebView de PAGOS (PayPal / OpenPay).
+ *
+ * El WebView de pago SOLO se abre con un approvalUrl que nos dio nuestro
+ * propio backend (PayPal/OpenPay), así que el contexto ya es de confianza.
+ * Dentro de ese flujo, el checkout redirige el frame a dominios que NO se
+ * pueden enumerar: el banco emisor en 3-D Secure, el reCAPTCHA del login
+ * (google/gstatic), los assets de PayPal (paypalobjects) y, para clientes
+ * de China, paypal.cn / paypalobjects.cn. Con el allowlist estricto esos
+ * saltos se bloqueaban SOLO en la app nativa (la web no tiene este candado),
+ * y PayPal "no funcionaba". Aquí permitimos cualquier https y seguimos
+ * bloqueando esquemas peligrosos (javascript:, data:, file:) y http://.
+ */
+export function isAllowedPaymentNavigation(url: string): boolean {
+  if (!url || typeof url !== 'string') return false;
+  // about:blank es un estado intermedio legítimo de algunos checkouts.
+  if (url === 'about:blank') return true;
+  try {
+    const u = new URL(url);
+    return u.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Allowlist para schemes externos vía Linking.openURL en flujos no-WebView
  * (mapas, WhatsApp, ajustes de iOS). Bloquea cualquier URL inesperada.
  */
