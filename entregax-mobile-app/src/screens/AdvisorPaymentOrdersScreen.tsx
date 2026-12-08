@@ -32,6 +32,9 @@ interface PaymentOrder {
   client_box_id: string;
   trackings: string[];
   total_mxn: number;
+  saldo_pendiente?: number;
+  wallet_applied?: number;
+  payment_method?: string | null;
   status: string;
   created_by: string;
   created_at: string;
@@ -419,6 +422,7 @@ export default function AdvisorPaymentOrdersScreen({ navigation, route }: any) {
   const [refreshing, setRefreshing] = useState(false);
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [pdfLoadingId, setPdfLoadingId] = useState<number | null>(null);
+  const [payingWalletId, setPayingWalletId] = useState<number | null>(null);
   const [expandedIds, setExpandedIds] = useState<Set<number>>(new Set());
   const [orderDetails, setOrderDetails] = useState<Record<number, { loading: boolean; items: OrderDetailItem[] }>>({});
   const [showProofModal, setShowProofModal] = useState(false);
@@ -859,6 +863,71 @@ export default function AdvisorPaymentOrdersScreen({ navigation, route }: any) {
     );
   };
 
+  // Tarea 1183: el asesor paga la orden del cliente con el SALDO A FAVOR del
+  // cliente (su monedero). Mismo endpoint que el panel web; el backend valida el
+  // saldo del cliente y topa el monto a lo que falta por cobrar. Esta opción solo
+  // existía en el web; en la app el asesor no tenía forma de aplicar el monedero.
+  const handlePayWithWallet = async (o: PaymentOrder) => {
+    if (payingWalletId) return;
+    const saldoPendiente = Number((o as any).saldo_pendiente) || 0;
+    setPayingWalletId(o.id);
+    const fmtMoney = (n: number) => `$${n.toLocaleString('es-MX', { minimumFractionDigits: 2 })}`;
+    try {
+      const wRes = await fetch(`${API_URL}/api/advisor/clients/${o.client_id}/wallet`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const wData = await wRes.json().catch(() => ({}));
+      const saldoFavor = Number(wData?.cartera?.saldo_favor ?? wData?.saldo_favor) || 0;
+      if (saldoFavor <= 0) {
+        Alert.alert('Sin saldo a favor', 'Este cliente no tiene saldo a favor en su monedero para aplicar.');
+        setPayingWalletId(null);
+        return;
+      }
+      const base = saldoPendiente > 0 ? saldoPendiente : (Number(o.total_mxn) || 0);
+      const aplicar = Math.min(saldoFavor, base);
+      if (!(aplicar > 0)) {
+        Alert.alert('Nada por aplicar', 'Esta orden no tiene saldo por cobrar.');
+        setPayingWalletId(null);
+        return;
+      }
+      Alert.alert(
+        'Pagar con saldo del cliente',
+        `Saldo a favor disponible: ${fmtMoney(saldoFavor)}\nSe aplicarán ${fmtMoney(aplicar)} a esta orden.`,
+        [
+          { text: 'Cancelar', style: 'cancel', onPress: () => setPayingWalletId(null) },
+          {
+            text: 'Aplicar',
+            onPress: async () => {
+              try {
+                const res = await fetch(`${API_URL}/api/advisor/payment-orders/${o.id}/apply-wallet`, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                  body: JSON.stringify({ wallet_amount: aplicar }),
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) {
+                  Alert.alert('No se pudo aplicar', data?.message || data?.error || 'Intenta de nuevo.');
+                  return;
+                }
+                Alert.alert('Listo', data?.completed
+                  ? 'Orden cubierta totalmente con el saldo a favor del cliente.'
+                  : `Se aplicaron ${fmtMoney(Number(data?.wallet_applied) || aplicar)}. Restante: ${fmtMoney(Number(data?.new_amount) || 0)}.`);
+                load(true);
+              } catch (e: any) {
+                Alert.alert('Error', e?.message || 'No se pudo aplicar el saldo.');
+              } finally {
+                setPayingWalletId(null);
+              }
+            },
+          },
+        ],
+      );
+    } catch (e: any) {
+      Alert.alert('Error', e?.message || 'No se pudo consultar el saldo del cliente.');
+      setPayingWalletId(null);
+    }
+  };
+
   const renderOrder = ({ item: o }: { item: PaymentOrder }) => {
     const st     = STATUS_LABEL[o.status] ?? { label: o.status, color: '#888', bg: '#EEE' };
     const isPending = o.status === 'pendiente';
@@ -877,6 +946,12 @@ export default function AdvisorPaymentOrdersScreen({ navigation, route }: any) {
       !yaFacturada && !facturaPendiente;
     const expanded  = expandedIds.has(o.id);
     const mxn       = Number(o.total_mxn).toLocaleString('es-MX', { minimumFractionDigits: 2 });
+    // ¿Se puede pagar con el saldo a favor del cliente? Solo si queda saldo por
+    // cobrar y la orden no está cerrada (pagada/cancelada). El backend vuelve a
+    // topar el monto y rechaza las que ya tienen comprobante por el total.
+    const isClosed  = isPaidStatus || o.status === 'cancelado' || o.status === 'cancelled' || o.status === 'expired';
+    const saldoPend = Number((o as any).saldo_pendiente) || 0;
+    const puedePagarConSaldo = saldoPend > 0 && !isClosed;
     const guides    = o.trackings || [];
     const date      = new Date(o.created_at).toLocaleDateString('es-MX', { day: '2-digit', month: 'short', year: 'numeric' });
 
@@ -1013,6 +1088,21 @@ export default function AdvisorPaymentOrdersScreen({ navigation, route }: any) {
             </View>
           );
         })()}
+
+        {/* Pagar con el saldo a favor del cliente (tarea 1183) */}
+        {puedePagarConSaldo && (
+          <TouchableOpacity
+            onPress={() => handlePayWithWallet(o)}
+            disabled={payingWalletId === o.id}
+            style={styles.walletPayBtn}
+            activeOpacity={0.85}
+          >
+            {payingWalletId === o.id
+              ? <ActivityIndicator size="small" color="#fff" />
+              : <Ionicons name="wallet-outline" size={16} color="#fff" />}
+            <Text style={styles.walletPayText}>Pagar con saldo del cliente</Text>
+          </TouchableOpacity>
+        )}
 
         {/* Date + actions */}
         <View style={styles.cardFooter}>
@@ -1458,4 +1548,6 @@ const styles = StyleSheet.create({
   cardFooter: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 10, paddingTop: 8, borderTopWidth: 1, borderTopColor: '#F0F0F0' },
   date:       { fontSize: 11, color: '#999' },
   actionBtn:  { width: 34, height: 34, borderRadius: 8, backgroundColor: '#F5F5F5', alignItems: 'center', justifyContent: 'center' },
+  walletPayBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: '#2E7D32', borderRadius: 10, paddingVertical: 10, marginTop: 10 },
+  walletPayText: { color: '#fff', fontWeight: '700', fontSize: 13 },
 });
