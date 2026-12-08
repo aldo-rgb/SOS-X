@@ -24,16 +24,31 @@ type Db = Pool | PoolClient;
 /**
  * Devuelve los ids de TODAS las cajas del envío al que pertenecen los ids dados
  * (incluidos los originales). Un id sin secondary_tracking se devuelve solo.
+ *
+ * `excludePaidSiblings`: al armar una ORDEN DE PAGO nueva no se deben arrastrar
+ * las cajas hermanas que YA ESTÁN PAGADAS (tienen su propia orden): si entran,
+ * el candado de doble pago cancela la orden completa al pagarla y la caja
+ * pendiente se queda sin forma de cobrarse (TKT-2026-4148). Con el flag, las
+ * hermanas pagadas se omiten; los ids originales (seed) SIEMPRE se conservan,
+ * igual que ya lo hacía la generación del asesor.
  */
-export const expandDhlGroupIds = async (db: Db, ids: number[]): Promise<number[]> => {
+export const expandDhlGroupIds = async (
+    db: Db,
+    ids: number[],
+    opts: { excludePaidSiblings?: boolean } = {}
+): Promise<number[]> => {
     const seed = (ids || []).map((n) => Number(n)).filter((n) => Number.isFinite(n));
     if (seed.length === 0) return [];
+
+    const siblingPaidGuard = opts.excludePaidSiblings
+        ? `s.paid_at IS NULL AND COALESCE(s.monto_pagado, 0) = 0 AND`
+        : ``;
 
     const r = await db.query(
         `SELECT DISTINCT s.id
            FROM dhl_shipments s
           WHERE s.id = ANY($1::int[])
-             OR EXISTS (
+             OR (${siblingPaidGuard} EXISTS (
                   SELECT 1
                     FROM dhl_shipments seed
                    WHERE seed.id = ANY($1::int[])
@@ -41,7 +56,7 @@ export const expandDhlGroupIds = async (db: Db, ids: number[]): Promise<number[]
                      AND seed.secondary_tracking = s.secondary_tracking
                      -- mismo cliente: hay secondary_tracking repetidos entre clientes
                      AND seed.user_id IS NOT DISTINCT FROM s.user_id
-             )`,
+             ))`,
         [seed]
     );
     return r.rows.map((x: any) => Number(x.id));

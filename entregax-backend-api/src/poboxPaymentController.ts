@@ -1264,8 +1264,12 @@ export const createPoboxCashPayment = async (req: AuthRequest, res: Response): P
             // que cambia es que la orden diga qué cajas cubrió.
             try {
                 const { expandDhlGroupIds } = await import('./dhlGroup');
-                const grupo = await expandDhlGroupIds(pool, filteredPackageIds);
-                const nuevos = grupo.filter((id: number) => !filteredPackageIds.includes(id));
+                // excludePaidSiblings: NO re-agregar la caja hermana YA PAGADA que
+                // el strip de arriba acaba de quitar; si vuelve a entrar, el candado
+                // de doble pago cancela la orden entera al pagar y la caja pendiente
+                // nunca se puede cobrar (TKT-2026-4148).
+                const grupo = await expandDhlGroupIds(pool, filteredPackageIds, { excludePaidSiblings: true });
+                const nuevos = grupo.filter((id: number) => !filteredPackageIds.includes(id) && !paidDhlStripped.has(Number(id)));
                 if (nuevos.length > 0) {
                     filteredPackageIds.push(...nuevos);
                     console.log(`[orden-pago] DHL multicaja: se agregaron ${nuevos.length} caja(s) hermana(s) a la orden (user ${userId}).`);
