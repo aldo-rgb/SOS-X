@@ -8403,7 +8403,15 @@ export const uploadDeliveryDocs = (req: Request, res: Response, next: Function) 
       console.warn('⚠️ Error multer delivery (continuando sin archivos):', err.message || err);
       return next();
     }
-    // Subir cada archivo a S3 y guardar la URL en file.location
+    // Subir cada archivo a S3 y guardar la URL en file.location.
+    // TODO el procesamiento va en un try/catch: si algo aquí lanza (merge de un
+    // PDF ilegible, o S3 y el disco caídos a la vez —el fallback hace un
+    // writeFileSync sin red—) la promesa de este callback async se rechaza SIN
+    // llamar next(). El request se queda colgado, sin respuesta, y el cliente
+    // ve "Error al guardar instrucciones de entrega" tras el timeout sin que
+    // nada se haya guardado (TKT-2026-4060). Ante un fallo se sigue sin los
+    // archivos; la petición NUNCA se deja sin cerrar.
+    try {
     const files = req.files as Record<string, Express.Multer.File[]> | undefined;
     if (files) {
       // Factura y guía externa: si vienen varios archivos (fotos/PDFs), unirlos
@@ -8442,6 +8450,9 @@ export const uploadDeliveryDocs = (req: Request, res: Response, next: Function) 
           }
         }
       }
+    }
+    } catch (procErr: any) {
+      console.warn('⚠️ Error procesando documentos de entrega (continuando sin ellos):', procErr?.message || procErr);
     }
     next();
   });
@@ -9004,6 +9015,79 @@ export const bulkAssignDelivery = async (req: Request, res: Response): Promise<a
       if (facturaUrl) console.log(`  📄 Factura: ${facturaUrl}`);
       if (constanciaUrl) console.log(`  📄 Constancia: ${constanciaUrl}`);
       if (guiaExternaUrl) console.log(`  📄 Guía externa: ${guiaExternaUrl}`);
+
+      // 📎 Guía propia del cliente en envíos DHL/marítimos.
+      //
+      // El bloque de documentos de arriba inserta la guía externa en
+      // `delivery_documents`, cuya FK apunta a `packages(id)`. Una guía DHL
+      // (+300000) o marítima (+100000) vive en OTRA tabla y su id no existe en
+      // packages, así que aquel bloque la salta por completo: el cliente
+      // adjuntaba su etiqueta en el modal de instrucciones, la subida "se
+      // guardaba" y la guía se perdía en silencio. CEDIS nunca la recibía y las
+      // cajas no salían (TKT-2026-4060, S105: 3 cajas DHL de un mismo embarque).
+      //
+      // Aquí se pega al envío igual que el botón "Subir mi guía"
+      // (uploadDhlNationalGuide): se sube el MISMO PDF que ya trae el cliente a
+      // la llave determinista national-guides/dhl-<id>.pdf y se propaga
+      // national_label_url a todo el grupo que comparte secondary_tracking.
+      // Va DESPUÉS del COMMIT y con su propio try/catch: si falla, las
+      // instrucciones ya quedaron guardadas y no se tumba la respuesta.
+      if ((files?.guiaExterna || []).length > 0) {
+        try {
+          const guiaBuf = await mergeUploadedFilesToPdf(
+            (files!.guiaExterna as any[]).map((f: any) => ({ buffer: f.buffer, mimetype: f.mimetype, originalname: f.originalname }))
+          );
+          if (guiaBuf) {
+            const { uploadToS3 } = await import('./s3Service');
+            const gruposHechos = new Set<string>();
+            for (const pid of pkgIds) {
+              const idNum = Number(pid);
+              if (idNum >= 300000) {
+                const dhlId = idNum - 300000;
+                const rowRes = await pool.query(
+                  `SELECT inbound_tracking, secondary_tracking, user_id FROM dhl_shipments WHERE id = $1`, [dhlId]);
+                const row = rowRes.rows[0];
+                if (!row) continue;
+                if (!isAdmin && Number(row.user_id) !== Number(userId)) continue;
+                const isJJD = String(row.inbound_tracking || '').startsWith('JJD');
+                const groupKey = isJJD
+                  ? (row.secondary_tracking && String(row.secondary_tracking).trim() ? row.secondary_tracking : row.inbound_tracking)
+                  : row.inbound_tracking;
+                if (gruposHechos.has('dhl:' + groupKey)) continue;
+                gruposHechos.add('dhl:' + groupKey);
+                await uploadToS3(guiaBuf, `national-guides/dhl-${dhlId}.pdf`, 'application/pdf');
+                const labelPath = `/api/dhl/${dhlId}/national-guide.pdf`;
+                if (isJJD) {
+                  await pool.query(
+                    `UPDATE dhl_shipments SET national_label_url = $1, updated_at = NOW()
+                      WHERE COALESCE(NULLIF(secondary_tracking, ''), inbound_tracking) = $2`,
+                    [labelPath, groupKey]);
+                } else {
+                  await pool.query(
+                    `UPDATE dhl_shipments SET national_label_url = $1, updated_at = NOW() WHERE inbound_tracking = $2`,
+                    [labelPath, groupKey]);
+                }
+                console.log(`📎 [Bulk Assign] Guía propia pegada a grupo DHL ${groupKey} (dhl-${dhlId}.pdf)`);
+              } else if (idNum >= 100000 && idNum < 300000) {
+                const marId = idNum - 100000;
+                const rowRes = await pool.query(`SELECT user_id FROM maritime_orders WHERE id = $1`, [marId]);
+                const row = rowRes.rows[0];
+                if (!row) continue;
+                if (!isAdmin && Number(row.user_id) !== Number(userId)) continue;
+                if (gruposHechos.has('mar:' + marId)) continue;
+                gruposHechos.add('mar:' + marId);
+                await uploadToS3(guiaBuf, `national-guides/mar-${marId}.pdf`, 'application/pdf');
+                await pool.query(
+                  `UPDATE maritime_orders SET national_label_url = $1, updated_at = NOW() WHERE id = $2`,
+                  [`/api/maritime/${marId}/national-guide.pdf`, marId]);
+                console.log(`📎 [Bulk Assign] Guía propia pegada a marítimo ${marId}`);
+              }
+            }
+          }
+        } catch (gErr: any) {
+          console.warn('[Bulk Assign] no se pudo pegar la guía propia al envío DHL/marítimo:', gErr?.message || gErr);
+        }
+      }
 
       // LOGGING TEMPORAL (tarea 1181): cazar guías que quedaron sin flete sellado.
       for (const pid of pkgIds) { await logFleteCeroSiAplica(pool, pid, 'bulkAssignDelivery'); }
