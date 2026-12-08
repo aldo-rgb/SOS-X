@@ -7,6 +7,7 @@ import { Request, Response } from 'express';
 import { pool } from './db';
 import { calculateQuote } from './pricingEngine';
 import * as skydropx from './services/skydropxService';
+import { shortPqtxTracking } from './packageController';
 
 // ============================================
 // CONSTANTES DE UBICACIONES
@@ -745,6 +746,11 @@ export const processWarehouseScan = async (req: AuthRequest, res: Response): Pro
         // Variables para guía nacional (solo SALIDA)
         let labelUrl: string | null = null;
         let nationalTracking: string | null = null;
+        // Guía nacional para MOSTRAR (escáner/notificación): PQTX la guarda como
+        // folio(14)+pieza(6) y a veces duplicada; el rastreo público solo acepta
+        // el folio. Se normaliza igual que el web (shortPqtxTracking); el valor
+        // guardado NO se toca (tareas 751/850, TKT-2026-3976).
+        let nationalTrackingShow: string | null = null;
         let nationalCarrier: string | null = null;
 
         if (scanType === 'INGRESO') {
@@ -995,14 +1001,18 @@ export const processWarehouseScan = async (req: AuthRequest, res: Response): Pro
                 console.warn('⚠️ No se pudo actualizar branch_inventory en SALIDA (no bloqueante):', invErr);
             }
             
-            actionMessage = labelUrl 
+            actionMessage = labelUrl
                 ? `📤 Salida registrada. Imprimiendo etiqueta ${nationalCarrier?.toUpperCase() || 'Nacional'}...`
                 : `📤 Salida registrada desde ${branch_name}`;
 
+            // Folio rastreable (sin sufijo de pieza ni duplicado) para lo que ve
+            // y comparte la gente; el valor operativo guardado queda igual.
+            nationalTrackingShow = shortPqtxTracking(nationalTracking);
+
             // Notificar al cliente con el tracking de última milla
             if (packageInfo?.user_id) {
-                const trackingMsg = nationalTracking 
-                    ? `Tu paquete va en camino por ${nationalCarrier?.toUpperCase() || 'paquetería nacional'} con guía ${nationalTracking}.`
+                const trackingMsg = nationalTrackingShow
+                    ? `Tu paquete va en camino por ${nationalCarrier?.toUpperCase() || 'paquetería nacional'} con guía ${nationalTrackingShow}.`
                     : `Tu paquete ${packageInfo.tracking_internal} ha salido de nuestra sucursal y está en camino.`;
 
                 await pool.query(`
@@ -1014,11 +1024,11 @@ export const processWarehouseScan = async (req: AuthRequest, res: Response): Pro
                     trackingMsg,
                     'info',
                     'truck',
-                    JSON.stringify({ 
-                        packageId, 
-                        nationalTracking, 
+                    JSON.stringify({
+                        packageId,
+                        nationalTracking: nationalTrackingShow,
                         nationalCarrier,
-                        labelUrl 
+                        labelUrl
                     })
                 ]);
             }
@@ -1077,7 +1087,7 @@ export const processWarehouseScan = async (req: AuthRequest, res: Response): Pro
             barcode,
             // URL del PDF de la etiqueta para impresión automática
             labelUrl: scanType === 'SALIDA' ? labelUrl : null,
-            nationalTracking: scanType === 'SALIDA' ? nationalTracking : null,
+            nationalTracking: scanType === 'SALIDA' ? nationalTrackingShow : null,
             nationalCarrier: scanType === 'SALIDA' ? nationalCarrier : null,
             package: {
                 id: packageId,
