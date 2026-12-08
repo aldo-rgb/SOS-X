@@ -437,6 +437,25 @@ const NOMBRE_SERVICIO_CREDITO: Record<string, string> = {
 };
 
 /**
+ * Mapea el service_type_cfg de una orden al nombre de la línea de crédito
+ * (user_service_credits.service), igual que normalizeServiceForCredit del
+ * backend. Se usa para liquidar una orden a crédito con el saldo a favor: el
+ * abono va a ESTA línea (tarea 1170). Si no se reconoce (p.ej. TDI, que el
+ * backend aún no normaliza), devuelve null y se deja que el servidor infiera
+ * la línea cuando el cliente solo debe en una.
+ */
+const SERVICE_CFG_TO_CREDIT: Record<string, string> = {
+  china_air: 'aereo', air_chn_mx: 'aereo', aereo: 'aereo', air: 'aereo',
+  maritime: 'maritimo', china_sea: 'maritimo', sea_chn_mx: 'maritimo', fcl: 'maritimo', maritimo: 'maritimo',
+  dhl: 'dhl_liberacion', aa_dhl: 'dhl_liberacion', mx_cedis: 'dhl_liberacion', dhl_liberacion: 'dhl_liberacion',
+  pobox_usa: 'po_box', po_box: 'po_box', pobox: 'po_box', usa: 'po_box',
+};
+const servicioCreditoDeOrden = (op: any): string | null => {
+  const raw = String(op?.service_type_cfg || op?.service_type || '').trim().toLowerCase();
+  return SERVICE_CFG_TO_CREDIT[raw] || null;
+};
+
+/**
  * Quien esta viendo la pantalla (tarea 794).
  *
  * El chat de tickets decidia el lado y el color por `sender_type`, asi que los
@@ -1214,7 +1233,8 @@ export default function DashboardAdvisor() {
     let saldo = 0;
     try {
       const w = await api.get(`/advisor/clients/${op.client_id}/wallet`);
-      saldo = Number(w.data?.saldo_favor) || 0;
+      // El saldo a favor viene bajo cartera (getClientWallet), no en la raíz.
+      saldo = Number(w.data?.cartera?.saldo_favor ?? w.data?.saldo_favor) || 0;
     } catch {
       setSnackbar({ open: true, message: 'No se pudo consultar el saldo del cliente.', severity: 'error' });
       return;
@@ -1246,6 +1266,74 @@ export default function DashboardAdvisor() {
       await fetchPaymentOrders();
     } catch (e: any) {
       setSnackbar({ open: true, message: e?.response?.data?.message || e?.response?.data?.error || 'No se pudo aplicar el saldo.', severity: 'error' });
+    } finally {
+      setPayingWalletId(null);
+    }
+  }, [fetchPaymentOrders]);
+
+  // Liquida una orden a CRÉDITO (ya cubierta por la línea, aún sin liquidar) con
+  // el SALDO A FAVOR del cliente. Reusa /advisor/clients/:id/pay-credit, que
+  // abona a la línea del servicio y marca las órdenes liquidadas de la más vieja
+  // a la más nueva (así funciona el crédito) y libera comisiones. El dinero sale
+  // del saldo del cliente, no del asesor (tarea 1170).
+  const handleSettleCreditWithWallet = useCallback(async (op: any) => {
+    const rowKey = `${op.created_by}-${op.id}`;
+    const svc = servicioCreditoDeOrden(op);
+    const fmt = (n: number) => `$${Number(n).toLocaleString('es-MX', { minimumFractionDigits: 2 })}`;
+    // Monto de ESTA orden que está a crédito: lo aplicado a la línea o, si no
+    // viene, el total de la orden.
+    const montoOrden = Number(op.credit_applied) > 0 ? Number(op.credit_applied) : Number(op.total_mxn) || 0;
+    if (!(montoOrden > 0)) {
+      setSnackbar({ open: true, message: 'Esta orden no tiene monto a crédito por liquidar.', severity: 'info' });
+      return;
+    }
+    let saf = 0; let deuda = 0;
+    try {
+      const w = await api.get(`/advisor/clients/${op.client_id}/wallet`);
+      const cartera = w.data?.cartera || w.data || {};
+      saf = Number(cartera?.saldo_favor) || 0;
+      if (svc) {
+        const linea = (cartera?.credito_por_servicio || []).find((c: any) => String(c.servicio) === svc);
+        deuda = Number(linea?.usado) || 0;
+      } else {
+        deuda = Number(cartera?.credito_usado) || 0;
+      }
+    } catch {
+      setSnackbar({ open: true, message: 'No se pudo consultar el saldo del cliente.', severity: 'error' });
+      return;
+    }
+    if (!(saf > 0)) {
+      setSnackbar({ open: true, message: `${op.client_name || 'El cliente'} no tiene saldo a favor disponible.`, severity: 'warning' });
+      return;
+    }
+    if (!(deuda > 0)) {
+      setSnackbar({ open: true, message: 'La línea de crédito de este servicio ya no tiene deuda por liquidar.', severity: 'info' });
+      return;
+    }
+    // Se topa en lo menor: el monto a crédito de la orden, lo que debe la línea
+    // y el saldo a favor disponible.
+    const aplicar = Math.min(montoOrden, deuda, saf);
+    const ref = op.payment_reference || op.folio || `#${op.id}`;
+    const linea = svc ? (NOMBRE_SERVICIO_CREDITO[svc] || svc) : 'crédito del cliente';
+    const ok = window.confirm(
+      `Vas a abonar ${fmt(aplicar)} a la línea de ${linea} con el saldo a favor de ${op.client_name || 'tu cliente'}.\n\n`
+      + `Saldo a favor disponible: ${fmt(saf)}\n`
+      + `Monto a crédito de la orden ${ref}: ${fmt(montoOrden)}\n\n`
+      + 'Las órdenes a crédito de ese servicio se liquidan de la más vieja a la más nueva, así que el abono puede saldar primero una orden anterior por el mismo monto.\n\n'
+      + (aplicar < montoOrden ? `El abono no cubre todo el monto de esta orden; quedará un restante de ${fmt(montoOrden - aplicar)}.\n\n` : '')
+      + '¿Continuar?'
+    );
+    if (!ok) return;
+    setPayingWalletId(rowKey);
+    try {
+      const res = await api.post(`/advisor/clients/${op.client_id}/pay-credit`, {
+        amount: aplicar,
+        ...(svc ? { service: svc } : {}),
+      });
+      setSnackbar({ open: true, message: res.data?.message || `✅ Se abonaron ${fmt(aplicar)} a la línea de crédito.`, severity: 'success' });
+      await fetchPaymentOrders();
+    } catch (e: any) {
+      setSnackbar({ open: true, message: e?.response?.data?.error || e?.response?.data?.message || 'No se pudo aplicar el abono.', severity: 'error' });
     } finally {
       setPayingWalletId(null);
     }
@@ -4878,6 +4966,25 @@ export default function DashboardAdvisor() {
                                   sx={{ bgcolor: '#2E7D32', '&:hover': { bgcolor: '#1B5E20' }, textTransform: 'none', fontWeight: 700, fontSize: '0.7rem', whiteSpace: 'nowrap', px: 1, minWidth: 0 }}
                                 >
                                   Pagar con saldo
+                                </Button>
+                              </span>
+                            </Tooltip>
+                          )}
+                          {isCreditPay && !op.credit_settled && (
+                            <Tooltip title="Liquidar esta orden a crédito con el saldo a favor del cliente">
+                              <span>
+                                <Button
+                                  size="small"
+                                  variant="contained"
+                                  disableElevation
+                                  startIcon={payingWalletId === rowKey
+                                    ? <CircularProgress size={14} sx={{ color: '#fff' }} />
+                                    : <WalletIcon sx={{ fontSize: 16 }} />}
+                                  disabled={payingWalletId === rowKey}
+                                  onClick={() => handleSettleCreditWithWallet(op)}
+                                  sx={{ bgcolor: '#AD1457', '&:hover': { bgcolor: '#880E4F' }, textTransform: 'none', fontWeight: 700, fontSize: '0.7rem', whiteSpace: 'nowrap', px: 1, minWidth: 0 }}
+                                >
+                                  Liquidar con saldo
                                 </Button>
                               </span>
                             </Tooltip>
