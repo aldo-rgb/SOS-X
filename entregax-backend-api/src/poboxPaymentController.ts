@@ -1127,19 +1127,56 @@ export const createPoboxCashPayment = async (req: AuthRequest, res: Response): P
             });
         }
 
+        // DHL multicaja: una guía son varias cajas que se pagan por separado.
+        // Si en la selección viene una caja YA PAGADA junto con pendientes (pasa
+        // cuando el panel manda las dos cajas de la guía), se quita la pagada y
+        // se cobran solo las pendientes. Si no se quita, el candado de doble pago
+        // cancela la orden ENTERA al momento de pagarla, dejando sin forma de
+        // cobrar la caja pendiente (TKT-2026-4148). La generación del asesor ya
+        // hacía esto; faltaba aquí, en el alta por transferencia/efectivo.
+        const paidDhlStripped = new Set<number>();
+        if (serviceTypeForConfig === 'AA_DHL' && filteredPackageIds.length > 0) {
+            try {
+                const paidDhl = await pool.query(
+                    `SELECT id FROM dhl_shipments
+                      WHERE id = ANY($1::int[])
+                        AND (paid_at IS NOT NULL OR COALESCE(monto_pagado, 0) > 0)`,
+                    [filteredPackageIds]
+                );
+                for (const r of paidDhl.rows) paidDhlStripped.add(Number(r.id));
+                if (paidDhlStripped.size > 0) {
+                    const pendientes = filteredPackageIds.filter((id) => !paidDhlStripped.has(Number(id)));
+                    if (pendientes.length === 0) {
+                        const tkq = await pool.query(
+                            `SELECT DISTINCT COALESCE(secondary_tracking, inbound_tracking) AS tk
+                               FROM dhl_shipments WHERE id = ANY($1::int[])`, [filteredPackageIds]);
+                        return res.status(409).json({
+                            error: 'Guías ya pagadas',
+                            message: `Estas guías ya están pagadas: ${tkq.rows.map((x: any) => x.tk).filter(Boolean).join(', ')}. No hay nada pendiente por cobrar en esta orden.`,
+                        });
+                    }
+                    console.log(`📦 [PAY ${paymentMethod} DHL] se excluyen ${paidDhlStripped.size} caja(s) ya pagada(s); se cobran ${pendientes.length} pendiente(s)`);
+                    filteredPackageIds.length = 0;
+                    filteredPackageIds.push(...pendientes);
+                }
+            } catch (e: any) {
+                console.warn('[PAY DHL] no se pudo excluir cajas ya pagadas:', e?.message);
+            }
+        }
+
         // Recalculamos totalAmount sumando solo los paquetes que quedan,
         // para no cobrar de más por los que se filtraron. Usamos checkedRows
         // (ya deduplicado por id) para no doble-contar costos de filas
         // colisionadas entre tablas.
         const filteredRows = checkedRows.filter(
-            (r: any) => !duplicateIds.has(Number(r.id))
+            (r: any) => !duplicateIds.has(Number(r.id)) && !paidDhlStripped.has(Number(r.id))
         );
         const recalculatedAmount = filteredRows.reduce(
             (sum: number, r: any) => sum + Number(r.assigned_cost_mxn || 0),
             0
         );
         let finalTotalAmount =
-            recalculatedAmount > 0 && duplicateIds.size > 0
+            recalculatedAmount > 0 && (duplicateIds.size > 0 || paidDhlStripped.size > 0)
                 ? recalculatedAmount
                 : Number(totalAmount);
 
