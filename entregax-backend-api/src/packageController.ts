@@ -10143,6 +10143,7 @@ export const notifyBulkMasterReception = async (req: Request, res: Response): Pr
 
     const m = await pool.query(
       `SELECT p.id, p.tracking_internal, p.tracking_provider, p.user_id, p.box_id,
+              p.is_master, p.total_boxes,
               u.full_name, u.notif_push, u.notif_whatsapp, u.notif_pobox AS notif_service,
               u.phone, u.phone_verified, u.whatsapp_verified
        FROM packages p
@@ -10153,6 +10154,30 @@ export const notifyBulkMasterReception = async (req: Request, res: Response): Pr
     if (m.rows.length === 0) return res.status(404).json({ error: 'Master no encontrado' });
     const pkg = m.rows[0];
     const savedTracking = pkg.tracking_internal;
+
+    // 🔢 Reconciliar el total de cajas con lo REALMENTE capturado al finalizar.
+    // El wizard arranca con un "total esperado" (startBulkMaster) que puede ser
+    // mayor a las cajas que de verdad llegaron, y updateBulkMaster deja subir ese
+    // esperado. Si se finaliza con menos cajas, el master quedaba con el conteo
+    // fantasma: etiquetas "N de 32" para 2 cajas y, peor, el flete nacional de
+    // última milla se sellaba después como 32×tarifa (TKT-2026-4130: 2 cajas con
+    // $12,800). Al cerrar la recepción, las hijas capturadas SON el total final,
+    // así que bajamos total_boxes a ese conteo (nunca lo subimos) antes de que
+    // cualquier cotización lo use. El flete aún no está sellado aquí (se pone al
+    // asignar instrucciones), así que basta con dejar el conteo correcto.
+    if (pkg.is_master === true) {
+      try {
+        const cc = await pool.query(`SELECT COUNT(*)::int AS n FROM packages WHERE master_id = $1`, [masterId]);
+        const realChildren = Number(cc.rows[0]?.n || 0);
+        if (realChildren > 0 && realChildren < Number(pkg.total_boxes || 0)) {
+          await pool.query(`UPDATE packages SET total_boxes = $2, updated_at = NOW() WHERE id = $1`, [masterId, realChildren]);
+          await pool.query(`UPDATE packages SET total_boxes = $2, updated_at = NOW() WHERE master_id = $1`, [masterId, realChildren]);
+          console.log(`🔢 [Bulk] ${savedTracking}: total_boxes ${pkg.total_boxes} → ${realChildren} (cajas realmente capturadas al finalizar)`);
+        }
+      } catch (reconErr: any) {
+        console.warn('[Bulk] no se pudo reconciliar total_boxes al finalizar:', reconErr?.message || reconErr);
+      }
+    }
 
     if (pkg.user_id) {
       const notifTitle = '📦 Paquete recibido · PO Box USA';
