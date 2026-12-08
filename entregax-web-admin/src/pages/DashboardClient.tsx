@@ -678,6 +678,13 @@ export default function DashboardClient() {
   const [gexScrolledToEnd, setGexScrolledToEnd] = useState(false);
   const [gexSignature, setGexSignature] = useState<string | null>(null);
   const [gexAutoEnabled, setGexAutoEnabled] = useState(false);
+  // Tarea 1189: "enviar mis cajas PO Box sin instrucciones". El flag vive en
+  // users.bloquear_envio_sin_instrucciones. bloqueado=false (default) -> la caja
+  // viaja y espera destino en MTY; bloqueado=true -> exige instrucciones antes de
+  // salir (reempaque/pickup). El cliente ya lo mueve desde la app (Mi Perfil); esto
+  // agrega el mismo control en el portal web (antes no existía ruta en web).
+  const [envioSinInstrBloqueado, setEnvioSinInstrBloqueado] = useState(false);
+  const [envioSinInstrLoading, setEnvioSinInstrLoading] = useState(false);
   const gexSignatureCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [gexIsDrawing, setGexIsDrawing] = useState(false);
   
@@ -4343,6 +4350,42 @@ export default function DashboardClient() {
     setGexSignature(null);
     setGexAutoEnabled(false);
   }, []);
+
+  // Tarea 1189: cargar la preferencia "enviar sin instrucciones" (PO Box).
+  useEffect(() => {
+    let cancel = false;
+    (async () => {
+      try {
+        const r = await api.get('/pobox/envio-auto');
+        if (!cancel) setEnvioSinInstrBloqueado(r.data?.bloquear === true);
+      } catch { /* si falla, se queda en default (no bloqueado) */ }
+    })();
+    return () => { cancel = true; };
+  }, []);
+
+  // permitir=true  -> las cajas pueden salir sin instrucciones (guardamos bloquear=false)
+  // permitir=false -> bloquear: exigir instrucciones antes de salir
+  const handleToggleEnvioSinInstr = async (permitir: boolean) => {
+    const nuevoBloqueo = !permitir;
+    const prev = envioSinInstrBloqueado;
+    setEnvioSinInstrBloqueado(nuevoBloqueo); // optimista
+    setEnvioSinInstrLoading(true);
+    try {
+      await api.patch('/pobox/envio-auto', { bloquear: nuevoBloqueo });
+      setSnackbar({
+        open: true,
+        severity: 'success',
+        message: nuevoBloqueo
+          ? 'Listo. Tus cajas esperarán a que les pongas instrucciones antes de salir.'
+          : 'Tus cajas podrán salir a tránsito sin esperar instrucciones. El destino se captura al llegar a Monterrey.',
+      });
+    } catch {
+      setEnvioSinInstrBloqueado(prev); // revertir
+      setSnackbar({ open: true, severity: 'error', message: 'No se pudo guardar la preferencia. Intenta de nuevo.' });
+    } finally {
+      setEnvioSinInstrLoading(false);
+    }
+  };
 
   // Contratar GEX para paquetes seleccionados
   const handleContractGEX = async () => {
@@ -9244,6 +9287,32 @@ export default function DashboardClient() {
                 </Grid>
 
                 <Grid size={{ xs: 12, md: 7 }}>
+                  {/* PREFERENCIAS DE ENVÍO — Enviar sin instrucciones (tarea 1189) */}
+                  <Paper sx={{ p: 3, mb: 3, borderRadius: 2 }}>
+                    <Typography variant="h6" fontWeight="bold" gutterBottom>
+                      🚚 Preferencias de envío (PO Box)
+                    </Typography>
+                    <Divider sx={{ mb: 2 }} />
+                    <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2 }}>
+                      <Box sx={{ minWidth: 0 }}>
+                        <Typography variant="body1" fontWeight={700}>
+                          Enviar sin instrucciones
+                        </Typography>
+                        <Typography variant="body2" color="text.secondary">
+                          {envioSinInstrBloqueado
+                            ? 'Apagado: tus cajas esperan a que les pongas instrucciones antes de salir (para reempaque o pickup).'
+                            : 'Encendido: tus cajas viajan a Monterrey sin esperar; el destino se captura al llegar.'}
+                        </Typography>
+                      </Box>
+                      <Switch
+                        color="success"
+                        checked={!envioSinInstrBloqueado}
+                        disabled={envioSinInstrLoading}
+                        onChange={(e) => handleToggleEnvioSinInstr(e.target.checked)}
+                      />
+                    </Box>
+                  </Paper>
+
                   {/* MIS DIRECCIONES DE ENTREGA */}
                   <Paper id="addresses-section" sx={{ p: 3, mb: 3, borderRadius: 2 }}>
                     <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
