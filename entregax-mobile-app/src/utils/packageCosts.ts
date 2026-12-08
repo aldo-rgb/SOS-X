@@ -139,7 +139,11 @@ export function getPackageCostBreakdown(pkg: any, opts: { children?: any[] } = {
   }
 
   const totalMxn = poboxServiceMxn + nationalShippingMxn + gexMxn + extraChargesMxn;
-  const paidMxn = num(pkg?.monto_pagado);
+  // Pagado: la verdad del pago del cliente vive en client_paid (booleano que
+  // marca la orden liquidada), NO en monto_pagado — esa columna quedó en 0 en
+  // muchas órdenes ya pagadas por transferencia. Si ya pagó, el saldo es 0.
+  const clienteLiquido = !!(pkg?.client_paid ?? pkg?.clientPaid);
+  const paidMxn = clienteLiquido ? totalMxn : num(pkg?.monto_pagado);
   const pendingMxn = Math.max(0, totalMxn - paidMxn);
 
   const boxCount = getBoxCount(pkg);
