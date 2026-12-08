@@ -97,6 +97,8 @@ interface PackageDetails {
   assigned_cost_mxn?: number;
   saldo_pendiente?: number;
   monto_pagado?: number;
+  client_paid?: boolean;
+  payment_status?: string;
   pobox_service_cost?: number;
   pobox_cost_usd?: number;
   pobox_venta_usd?: number;
@@ -269,9 +271,17 @@ export default function PackageDetailScreen({ navigation, route }: Props) {
     return st === 'tdi_express' || airSrc === 'tdi_express' || tracking.startsWith('TDX-');
   };
 
-  // ✅ Detectar si ya está pagado
+  // ✅ Detectar si ya está pagado.
+  // El cobro PO Box deja saldo_pendiente=0 y client_paid=TRUE / payment_status='paid'
+  // SIN escribir monto_pagado, asi que exigir monto_pagado>0 marcaba como pendientes
+  // guias ya pagadas (tarea 1190). Se consideran pagadas cuando el backend lo dice
+  // (client_paid / payment_status) o hay abono, siempre que ya no quede saldo.
   const isPaid = (): boolean => {
-    return (details?.saldo_pendiente ?? 0) <= 0 && (details?.monto_pagado ?? 0) > 0;
+    const saldo = Number(details?.saldo_pendiente ?? 0);
+    const paidSignal = details?.client_paid === true
+      || details?.payment_status === 'paid'
+      || Number(details?.monto_pagado ?? 0) > 0;
+    return saldo <= 0 && paidSignal;
   };
 
   // Determinar si es multi-guía

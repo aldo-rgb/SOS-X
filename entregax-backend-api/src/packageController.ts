@@ -6530,6 +6530,11 @@ export const getPackageById = async (req: Request, res: Response): Promise<any> 
                 p.assigned_cost_mxn,
                 p.saldo_pendiente,
                 p.monto_pagado,
+                -- Señales autoritativas de pago: el cobro PO Box deja saldo_pendiente=0
+                -- y client_paid=TRUE / payment_status='paid' SIN tocar monto_pagado, asi
+                -- que la app debe leer estas banderas para saber que ya esta pagado (tarea 1190).
+                p.client_paid,
+                p.payment_status,
                 p.warehouse_location,
                 p.service_type,
                 p.created_at,
@@ -6702,7 +6707,8 @@ export const getPackageById = async (req: Request, res: Response): Promise<any> 
             assigned_cost_mxn: pkg.assigned_cost_mxn ? parseFloat(pkg.assigned_cost_mxn) : 0,
             saldo_pendiente: pkg.saldo_pendiente ? parseFloat(pkg.saldo_pendiente) : 0,
             monto_pagado: pkg.monto_pagado ? parseFloat(pkg.monto_pagado) : 0,
-                client_paid: pkg.client_paid || false,
+            client_paid: pkg.client_paid || false,
+            payment_status: pkg.payment_status || null,
             warehouse_location: pkg.warehouse_location,
             service_type: pkg.service_type,
             created_at: pkg.created_at,
