@@ -2930,6 +2930,16 @@ export const paqueteriaHandoffScan = async (req: Request, res: Response): Promis
                              + 'Cuando el sistema la acepte, escanea la etiqueta de Paquetexpress pegada en esa MISMA caja.',
                     });
                 }
+                // Solo llegó el número de caja (p.ej. "001"): es ambiguo —hay muchas
+                // guías que terminan en ese número— y por eso no empata. Decírselo
+                // claro en vez del genérico "no encontrada".
+                if (/^0*\d{1,4}$/.test(code)) {
+                    return res.status(404).json({
+                        error: `⚠️ Solo se leyó el número de caja (${code}), no la guía completa`,
+                        ayuda: 'Ese número lo comparten muchas cajas, por eso no se puede identificar. '
+                             + 'Escanea o teclea la guía COMPLETA de la etiqueta de EntregaX (empieza con AIR-, LOG- o US-), no solo el número de caja.',
+                    });
+                }
                 return res.status(404).json({
                     error: `❌ Guía ${code} no encontrada en el sistema`,
                     ayuda: 'Revisa que estés escaneando la etiqueta de EntregaX (empieza con US-, AIR- o LOG-). '
