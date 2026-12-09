@@ -411,6 +411,9 @@ export default function AdvisorClientsScreen({ navigation, route }: any) {
 
   // New address form
   const [showNewAddrForm, setShowNewAddrForm] = useState(false);
+  // id de la dirección en edición de CAMPOS (calle, colonia…). null = alta nueva.
+  // Distinto de editingAddrId, que edita servicios/paqueterías.
+  const [editingFieldsAddrId, setEditingFieldsAddrId] = useState<number | null>(null);
   const emptyNewAddr = { alias: '', recipientName: '', countryCode: '+52', phone: '', zipCode: '', neighborhood: '', city: '', state: '', street: '', exteriorNumber: '', interiorNumber: '', receptionHours: '', notes: '', isDefault: false, isOcurre: false };
   const [newAddr, setNewAddr] = useState(emptyNewAddr);
   const [newAddrSaving, setNewAddrSaving] = useState(false);
@@ -465,8 +468,13 @@ export default function AdvisorClientsScreen({ navigation, route }: any) {
     setNewAddrSaving(true);
     try {
       const phone = newAddr.phone ? `${newAddr.countryCode}${newAddr.phone.replace(/\D/g, '')}` : '';
-      const res = await fetch(`${API_URL}/api/advisor/clients/${addrClient.id}/addresses`, {
-        method: 'POST',
+      // Editando los campos de una dirección existente → PUT; si no, alta → POST.
+      const editing = editingFieldsAddrId != null;
+      const url = editing
+        ? `${API_URL}/api/advisor/clients/${addrClient.id}/addresses/${editingFieldsAddrId}`
+        : `${API_URL}/api/advisor/clients/${addrClient.id}/addresses`;
+      const res = await fetch(url, {
+        method: editing ? 'PUT' : 'POST',
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({
           alias: newAddr.alias || 'Dirección',
@@ -490,14 +498,41 @@ export default function AdvisorClientsScreen({ navigation, route }: any) {
       const data = await r2.json();
       setAddrList(Array.isArray(data) ? data : []);
       setShowNewAddrForm(false);
+      setEditingFieldsAddrId(null);
       setNewAddr(emptyNewAddr);
       setColonyOptions([]);
-      Alert.alert('Dirección guardada', 'La dirección fue agregada correctamente');
+      Alert.alert(editing ? 'Dirección actualizada' : 'Dirección guardada', editing ? 'Los cambios se guardaron correctamente' : 'La dirección fue agregada correctamente');
     } catch (e: any) {
       Alert.alert('Error', e.message || 'No se pudo guardar la dirección');
     } finally {
       setNewAddrSaving(false);
     }
+  };
+
+  // Abrir el formulario con los CAMPOS de una dirección ya guardada, para editarla.
+  const startEditAddressFields = (addr: any) => {
+    const ph = String(addr.phone || '');
+    const ladaMatch = ph.match(/^(\+\d{1,3})(\d+)$/);
+    setEditingFieldsAddrId(addr.id);
+    setNewAddr({
+      alias: addr.alias || '',
+      recipientName: addr.recipient_name || '',
+      countryCode: ladaMatch ? ladaMatch[1] : '+52',
+      phone: ladaMatch ? ladaMatch[2] : ph.replace(/^\+/, ''),
+      zipCode: addr.zip_code || '',
+      neighborhood: addr.colony || '',
+      city: addr.city || '',
+      state: addr.state || '',
+      street: addr.street || '',
+      exteriorNumber: addr.exterior_number || '',
+      interiorNumber: addr.interior_number || '',
+      receptionHours: addr.reception_hours || '',
+      notes: addr.reference || '',
+      isDefault: !!addr.is_default,
+      isOcurre: !!addr.is_ocurre,
+    });
+    setColonyOptions([]);
+    setShowNewAddrForm(true);
   };
 
   const loadClients = useCallback(async (reset = false) => {
@@ -1243,17 +1278,17 @@ export default function AdvisorClientsScreen({ navigation, route }: any) {
       </Modal>
 
       {/* ─── Modal: Gestión de Direcciones ─── */}
-      <Modal visible={addrModal} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => { if (showNewAddrForm) { setShowNewAddrForm(false); } else { setAddrModal(false); } }}>
+      <Modal visible={addrModal} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => { if (showNewAddrForm) { setShowNewAddrForm(false); setEditingFieldsAddrId(null); } else { setAddrModal(false); } }}>
         <View style={styles.modalContainer}>
           <View style={[styles.modalHeader, showNewAddrForm ? { backgroundColor: PURPLE } : {}]}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
               {showNewAddrForm && (
-                <TouchableOpacity onPress={() => setShowNewAddrForm(false)} style={{ padding: 4, marginRight: 4 }}>
+                <TouchableOpacity onPress={() => { setShowNewAddrForm(false); setEditingFieldsAddrId(null); }} style={{ padding: 4, marginRight: 4 }}>
                   <Ionicons name="arrow-back" size={22} color="#fff" />
                 </TouchableOpacity>
               )}
               <View>
-                <Text style={styles.modalTitle}>{showNewAddrForm ? '📍 Nueva dirección' : '📍 Direcciones'}</Text>
+                <Text style={styles.modalTitle}>{showNewAddrForm ? (editingFieldsAddrId != null ? '📍 Editar dirección' : '📍 Nueva dirección') : '📍 Direcciones'}</Text>
                 <Text style={styles.modalSubtitle}>{addrClient?.full_name}</Text>
               </View>
             </View>
@@ -1261,7 +1296,7 @@ export default function AdvisorClientsScreen({ navigation, route }: any) {
               {!showNewAddrForm && (
                 <TouchableOpacity
                   style={{ backgroundColor: 'rgba(255,255,255,0.2)', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6, flexDirection: 'row', alignItems: 'center', gap: 4 }}
-                  onPress={() => { setShowNewAddrForm(true); setNewAddr(emptyNewAddr); setColonyOptions([]); }}
+                  onPress={() => { setEditingFieldsAddrId(null); setShowNewAddrForm(true); setNewAddr(emptyNewAddr); setColonyOptions([]); }}
                 >
                   <Ionicons name="add" size={18} color="#fff" />
                   <Text style={{ color: '#fff', fontSize: 13, fontWeight: '600' }}>Agregar</Text>
@@ -1285,7 +1320,7 @@ export default function AdvisorClientsScreen({ navigation, route }: any) {
               </Text>
               <TouchableOpacity
                 style={{ marginTop: 20, backgroundColor: PURPLE, borderRadius: 10, paddingHorizontal: 20, paddingVertical: 12, flexDirection: 'row', alignItems: 'center', gap: 8 }}
-                onPress={() => { setShowNewAddrForm(true); setNewAddr(emptyNewAddr); setColonyOptions([]); }}
+                onPress={() => { setEditingFieldsAddrId(null); setShowNewAddrForm(true); setNewAddr(emptyNewAddr); setColonyOptions([]); }}
               >
                 <Ionicons name="add-circle-outline" size={20} color="#fff" />
                 <Text style={{ color: '#fff', fontWeight: '700', fontSize: 15 }}>Agregar primera dirección</Text>
@@ -1330,6 +1365,14 @@ export default function AdvisorClientsScreen({ navigation, route }: any) {
                         )}
                       </View>
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        {(addr.created_by_advisor_id == null || Number(addr.created_by_advisor_id) === Number(user.id)) && (
+                          <TouchableOpacity
+                            style={styles.editBtn}
+                            onPress={() => startEditAddressFields(addr)}
+                          >
+                            <Ionicons name="location-outline" size={16} color={PURPLE} />
+                          </TouchableOpacity>
+                        )}
                         {instrEnabled && (
                           <TouchableOpacity
                             style={[styles.editBtn, isEditing && { backgroundColor: '#7B1FA2' }]}
@@ -1603,13 +1646,13 @@ export default function AdvisorClientsScreen({ navigation, route }: any) {
 
             {/* Botones */}
             <View style={{ flexDirection: 'row', gap: 10, marginBottom: 32 }}>
-              <TouchableOpacity style={{ flex: 1, borderWidth: 1.5, borderColor: '#ccc', borderRadius: 10, paddingVertical: 14, alignItems: 'center' }} onPress={() => setShowNewAddrForm(false)}>
+              <TouchableOpacity style={{ flex: 1, borderWidth: 1.5, borderColor: '#ccc', borderRadius: 10, paddingVertical: 14, alignItems: 'center' }} onPress={() => { setShowNewAddrForm(false); setEditingFieldsAddrId(null); }}>
                 <Text style={{ color: '#666', fontWeight: '600', fontSize: 15 }}>Cancelar</Text>
               </TouchableOpacity>
               <TouchableOpacity style={[{ flex: 2, backgroundColor: PURPLE, borderRadius: 10, paddingVertical: 14, alignItems: 'center' }, newAddrSaving && { opacity: 0.6 }]} onPress={saveNewAddress} disabled={newAddrSaving}>
                 {newAddrSaving
                   ? <ActivityIndicator size="small" color="#fff" />
-                  : <Text style={{ color: '#fff', fontWeight: '700', fontSize: 15 }}>Guardar dirección</Text>}
+                  : <Text style={{ color: '#fff', fontWeight: '700', fontSize: 15 }}>{editingFieldsAddrId != null ? 'Actualizar dirección' : 'Guardar dirección'}</Text>}
               </TouchableOpacity>
             </View>
           </ScrollView>

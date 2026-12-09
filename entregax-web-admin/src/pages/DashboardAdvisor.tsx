@@ -983,6 +983,9 @@ export default function DashboardAdvisor() {
   const [newAddrOpen, setNewAddrOpen] = useState(false);
   const [newAddrSaving, setNewAddrSaving] = useState(false);
   const [newAddrZipLoading, setNewAddrZipLoading] = useState(false);
+  // id de la dirección en edición de CAMPOS (calle, colonia…). null = alta nueva.
+  // Distinto de editingAddress, que edita servicios/paqueterías.
+  const [editingAddrFieldsId, setEditingAddrFieldsId] = useState<number | null>(null);
   const EMPTY_ADDR = { alias: '', recipientName: '', street: '', exteriorNumber: '', interiorNumber: '', neighborhood: '', city: '', state: '', zipCode: '', phone: '', reference: '', receptionHours: '', isOcurre: false, ocurreBranchCode: '', ocurreBranchZip: '' };
   const [newAddrForm, setNewAddrForm] = useState(EMPTY_ADDR);
 
@@ -2502,16 +2505,46 @@ export default function DashboardAdvisor() {
     }
   };
 
+  // Abrir el formulario con los CAMPOS de una dirección ya guardada, para editarla.
+  const handleEditAddressFields = (addr: any) => {
+    const ph = String(addr.phone || '').replace(/^\+52/, '');
+    setEditingAddrFieldsId(addr.id);
+    setNewAddrForm({
+      alias: addr.alias || '',
+      recipientName: addr.recipient_name || '',
+      street: addr.street || '',
+      exteriorNumber: addr.exterior_number || '',
+      interiorNumber: addr.interior_number || '',
+      neighborhood: addr.colony || '',
+      city: addr.city || '',
+      state: addr.state || '',
+      zipCode: addr.zip_code || '',
+      phone: ph,
+      reference: addr.reference || '',
+      receptionHours: addr.reception_hours || '',
+      isOcurre: !!addr.is_ocurre,
+      ocurreBranchCode: '',
+      ocurreBranchZip: '',
+    });
+    setNewAddrOpen(true);
+  };
+
   const handleAddAddress = async () => {
     if (!addressesClient) return;
     setNewAddrSaving(true);
     try {
-      await api.post(`/advisor/clients/${addressesClient.id}/addresses`, newAddrForm);
+      // Editando campos de una dirección existente → PUT; si no, alta → POST.
+      if (editingAddrFieldsId != null) {
+        await api.put(`/advisor/clients/${addressesClient.id}/addresses/${editingAddrFieldsId}`, newAddrForm);
+      } else {
+        await api.post(`/advisor/clients/${addressesClient.id}/addresses`, newAddrForm);
+      }
       const res = await api.get(`/advisor/clients/${addressesClient.id}/addresses`);
       setClientAddresses(res.data);
       setNewAddrOpen(false);
       setNewAddrForm(EMPTY_ADDR);
-      setSnackbar({ open: true, message: 'Dirección agregada correctamente', severity: 'success' });
+      setSnackbar({ open: true, message: editingAddrFieldsId != null ? 'Dirección actualizada' : 'Dirección agregada correctamente', severity: 'success' });
+      setEditingAddrFieldsId(null);
     } catch (e: any) {
       // Mostrar el motivo real del backend (p. ej. "Número exterior demasiado largo").
       const msg = e?.response?.data?.error || e?.message || 'Error al agregar dirección';
@@ -9456,6 +9489,16 @@ export default function DashboardAdvisor() {
                           )}
                         </Box>
                         <Box sx={{ display: 'flex', gap: 0.5, ml: 1 }}>
+                          {(addr.created_by_advisor_id === null || addr.created_by_advisor_id === undefined || Number(addr.created_by_advisor_id) === Number(dashboardData?.advisor?.id)) && (
+                            <Button
+                              size="small"
+                              variant="outlined"
+                              onClick={() => handleEditAddressFields(addr)}
+                              sx={{ textTransform: 'none', fontSize: '0.7rem', borderColor: '#9C27B0', color: '#9C27B0' }}
+                            >
+                              Editar dirección
+                            </Button>
+                          )}
                           {advisorInstructionsEnabled && (
                             <Button
                               size="small"
@@ -9596,7 +9639,7 @@ export default function DashboardAdvisor() {
             <Button
               variant="contained"
               size="small"
-              onClick={() => { setNewAddrForm(EMPTY_ADDR); setNewAddrOpen(true); }}
+              onClick={() => { setEditingAddrFieldsId(null); setNewAddrForm(EMPTY_ADDR); setNewAddrOpen(true); }}
               sx={{ bgcolor: '#7B1FA2', '&:hover': { bgcolor: '#6a1b9a' }, textTransform: 'none' }}
             >
               + Agregar dirección
@@ -9609,9 +9652,9 @@ export default function DashboardAdvisor() {
       </Dialog>
 
       {/* Sub-dialog: Nueva Dirección */}
-      <Dialog open={newAddrOpen} onClose={() => setNewAddrOpen(false)} maxWidth="sm" fullWidth>
+      <Dialog open={newAddrOpen} onClose={() => { setNewAddrOpen(false); setEditingAddrFieldsId(null); }} maxWidth="sm" fullWidth>
         <DialogTitle sx={{ bgcolor: '#7B1FA2', color: '#fff', display: 'flex', alignItems: 'center', gap: 1 }}>
-          <LocationIcon fontSize="small" /> Nueva dirección — {addressesClient?.name}
+          <LocationIcon fontSize="small" /> {editingAddrFieldsId != null ? 'Editar dirección' : 'Nueva dirección'} — {addressesClient?.name}
         </DialogTitle>
         <DialogContent dividers sx={{ pt: 2 }}>
           <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1.5 }}>
@@ -9688,14 +9731,14 @@ export default function DashboardAdvisor() {
           </Box>
         </DialogContent>
         <DialogActions sx={{ p: 1.5 }}>
-          <Button onClick={() => setNewAddrOpen(false)} variant="outlined">Cancelar</Button>
+          <Button onClick={() => { setNewAddrOpen(false); setEditingAddrFieldsId(null); }} variant="outlined">Cancelar</Button>
           <Button
             variant="contained"
             disabled={!newAddrForm.street || !newAddrForm.city || !newAddrForm.state || !newAddrForm.zipCode || newAddrSaving}
             onClick={handleAddAddress}
             sx={{ bgcolor: '#7B1FA2', '&:hover': { bgcolor: '#6a1b9a' } }}
           >
-            {newAddrSaving ? <CircularProgress size={18} color="inherit" /> : 'Guardar dirección'}
+            {newAddrSaving ? <CircularProgress size={18} color="inherit" /> : (editingAddrFieldsId != null ? 'Actualizar dirección' : 'Guardar dirección')}
           </Button>
         </DialogActions>
       </Dialog>

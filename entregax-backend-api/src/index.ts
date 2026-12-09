@@ -229,6 +229,7 @@ import {
   getAdvisorClientAddresses,
   setAdvisorClientDefaultForService,
   createAdvisorClientAddress,
+  updateAdvisorClientAddress,
   deleteAdvisorClientAddress
 } from './addressController';
 import {
@@ -7809,6 +7810,7 @@ app.get('/api/advisor/clients/:clientId/addresses', authenticateToken, getAdviso
 // Tarea 1189: el asesor prende/apaga el bloqueo de envío-sin-instrucciones de su cliente.
 app.patch('/api/advisor/clients/:clientId/envio-auto', authenticateToken, setClientEnvioSinInstruccionesByAdvisor);
 app.post('/api/advisor/clients/:clientId/addresses', authenticateToken, createAdvisorClientAddress);
+app.put('/api/advisor/clients/:clientId/addresses/:addressId', authenticateToken, updateAdvisorClientAddress);
 app.put('/api/advisor/clients/:clientId/addresses/:addressId/default-for-service', authenticateToken, setAdvisorClientDefaultForService);
 app.delete('/api/advisor/clients/:clientId/addresses/:addressId', authenticateToken, deleteAdvisorClientAddress);
 app.put('/api/advisor/shipments/:uid/instructions', authenticateToken, uploadDeliveryDocs, assignAdvisorShipmentInstructions);
