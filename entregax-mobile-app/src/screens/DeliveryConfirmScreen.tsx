@@ -877,8 +877,13 @@ export default function DeliveryConfirmScreen({ navigation, route }: any) {
       </View>
 
 
-      {/* Botón para agregar otra caja al mismo lote — solo si la guía tiene sufijo hijo (-0001, -0002…) */}
-      {!packageInfo?.requires_carrier_scan && /^[A-Z]{2,}-[A-Z0-9]+-\d{4}$/.test(packageInfo?.tracking_number || '') && (
+      {/* Botón para agregar otra caja al mismo lote — cualquier guía que termine
+          en sufijo de caja (-047, -0001…). El patrón viejo exigía PREFIJO-MEDIO-4díg
+          en mayúsculas (US-2609131174-0001) y dejaba fuera las aéreas/eVISA como
+          AIR2623337pHIFV-047 (sin guion tras AIR, minúsculas, sufijo de 3 díg),
+          así que el "+" no aparecía y tocaba una firma por caja. Ahora basta con
+          que tenga sufijo de 3-4 díg, igual que lo que getMasterPrefix agrupa. */}
+      {!packageInfo?.requires_carrier_scan && /-\d{3,4}$/.test(packageInfo?.tracking_number || '') && (
         <TouchableOpacity
           style={{
             flexDirection: 'row',
