@@ -984,6 +984,9 @@ export default function AdvisorPackagesScreen({ navigation, route }: any) {
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load(true)} colors={[ORANGE]} />}
           contentContainerStyle={{ padding: 12, paddingBottom: selectionMode ? 90 : 12 }}
           ListEmptyComponent={<Text style={styles.empty}>No hay envíos en esta categoría.</Text>}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+          automaticallyAdjustKeyboardInsets={true}
         />
       )}
 
