@@ -716,6 +716,41 @@ export const createAdvisorPaymentOrder = async (req: Request, res: Response): Pr
         // entrega es la nota: tres cajas en la misma cotizacion viajan juntas.
         // Antes se resolvia al asignar las instrucciones, cuando la nota
         // todavia no existia, y cada camino contaba algo distinto (tarea 1073).
+        // 🚚 Paquete Express: su flete es DINÁMICO (cotización por CP/peso/distancia),
+        // NO un precio fijo en carrier_service_options, así que sellarFleteLocalDeLaOrden
+        // —que solo cubre carriers con price_per_package— lo deja en 0. Resultado: una
+        // guía con Paquete Express asignado pero sin flete sellado salía en la orden sin
+        // cobrar la última milla (tarea 1211, TKT-2026-4177). Última línea de defensa: al
+        // crear la orden, toda guía PQTX (no collect, no pagada) que llegue con
+        // national_shipping_cost en 0 se cotiza aquí y se sella, para que el total canónico
+        // de abajo ya lo incluya, venga de donde venga la asignación.
+        try {
+          const { fleteDePqtxDeLaGuia } = await import('./packageController');
+          const pend = await pool.query(
+            `SELECT id, COALESCE(total_boxes,1) AS cajas, assigned_address_id, user_id, tracking_internal
+               FROM packages
+              WHERE id = ANY($1::int[])
+                AND LOWER(REPLACE(REPLACE(COALESCE(national_carrier,''),'_',''),' ','')) = 'paqueteexpress'
+                AND COALESCE(is_collect,false) = false
+                AND COALESCE(client_paid,false) = false
+                AND COALESCE(payment_status::text,'') <> 'paid'
+                AND COALESCE(national_shipping_cost,0) = 0`,
+            [allPackageIds]);
+          for (const g of pend.rows) {
+            const esRepack = String(g.tracking_internal || '').toUpperCase().startsWith('US-REPACK-');
+            const cajas = esRepack ? 1 : Math.max(1, parseInt(g.cajas, 10) || 1);
+            const flete = Number(await fleteDePqtxDeLaGuia(pool, Number(g.id), g.assigned_address_id || null, cajas, g.user_id || null));
+            if (flete > 0) {
+              await pool.query(
+                `UPDATE packages SET national_shipping_cost = $2, updated_at = NOW()
+                  WHERE id = $1 AND COALESCE(national_shipping_cost,0) = 0
+                    AND COALESCE(client_paid,false) = false AND COALESCE(payment_status::text,'') <> 'paid'`,
+                [g.id, flete]);
+              console.log(`🚚 [orden-asesor PQTX] flete dinámico sellado $${flete} en guía ${g.id}`);
+            }
+          }
+        } catch (e: any) { console.warn('[orden-asesor PQTX] no pude sellar el flete PQTX:', e?.message); }
+
         const fleteLocal = await sellarFleteLocalDeLaOrden(pool, allPackageIds);
         if (fleteLocal.porGuia.size > 0) {
           console.log('[orden-asesor] entrega local de la cotizacion: $'
