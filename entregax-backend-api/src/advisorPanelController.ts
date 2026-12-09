@@ -2463,7 +2463,13 @@ export const assignAdvisorShipmentInstructions = async (req: Request, res: Respo
         const dirActual = await pool.query(
           `SELECT ${colDir} AS dir FROM ${tabla} WHERE id = $1`, [pid]
         ).catch(() => ({ rows: [] as any[] }));
-        if (Number(dirActual.rows[0]?.dir) !== Number(addressId)) {
+        // Solo se bloquea un CAMBIO de destino ya asignado. Si la guía todavía no
+        // tiene dirección (primera asignación), no hay nada que "cambiar": el
+        // candado dejaba al asesor sin poder dar instrucciones por PRIMERA vez a
+        // una guía que ya traía una national_label_url subida por el cliente,
+        // devolviendo 409 que el front mostraba como "Error al guardar" (tarea 1210).
+        const dirActualId = Number(dirActual.rows[0]?.dir) || 0;
+        if (dirActualId > 0 && dirActualId !== Number(addressId)) {
           return res.status(409).json({
             error: LEYENDA_TICKET,
             etiquetaImpresa: true,

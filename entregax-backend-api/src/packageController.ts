@@ -5583,9 +5583,13 @@ export const assignDeliveryInstructions = async (req: Request, res: Response) =>
                 const dirActual = await pool.query(
                     `SELECT ${colDir} AS dir FROM ${tabla} WHERE id = $1`, [realId]
                 ).catch(() => ({ rows: [] as any[] }));
-                const mismaDireccion = deliveryAddressId
-                    && Number(dirActual.rows[0]?.dir) === Number(deliveryAddressId);
-                if (!mismaDireccion) {
+                // Solo se bloquea un CAMBIO de destino ya asignado. Si la guía aún
+                // no tiene dirección (primera asignación) no hay nada que cambiar; el
+                // candado bloqueaba la primera asignación cuando la guía ya traía una
+                // national_label_url subida por el cliente (tarea 1210).
+                const dirActualId = Number(dirActual.rows[0]?.dir) || 0;
+                const esCambioReal = dirActualId > 0 && dirActualId !== Number(deliveryAddressId);
+                if (esCambioReal) {
                     console.warn(`[Instrucciones Entrega] bloqueado: ${tabla}/${realId} ya etiquetada (${etiquetada.carrier || 's/carrier'})`);
                     return res.status(409).json({
                         success: false,

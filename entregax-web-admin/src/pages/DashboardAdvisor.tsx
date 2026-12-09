@@ -2749,8 +2749,11 @@ export default function DashboardAdvisor() {
       setInstrWantsFactura(false);
       setInstrPriceEstimate(null);
       fetchShipments();
-    } catch {
-      setSnackbar({ open: true, message: 'Error al guardar instrucciones', severity: 'error' });
+    } catch (e: any) {
+      // Mostrar el motivo real del backend (p. ej. el 409 de guía ya etiquetada)
+      // en vez del genérico, que hacía ilegible por qué falló (tarea 1210).
+      const msg = e?.response?.data?.error || e?.message || 'Error al guardar instrucciones';
+      setSnackbar({ open: true, message: msg, severity: 'error' });
     } finally {
       setInstrSaving(false);
     }
