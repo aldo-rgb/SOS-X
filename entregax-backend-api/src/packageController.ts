@@ -1166,6 +1166,15 @@ export const getPackages = async (req: Request, res: Response): Promise<void> =>
                           AND ph.status::text = p.status::text
                    ) AS status_date,
                    (SELECT COUNT(*) FROM packages c WHERE c.master_id = p.id) AS real_children_count,
+                   -- Guía(s) de paquetería del INBOUND (tracking_provider). En un
+                   -- multipieza la guía vive en cada caja hija, no en el master, así
+                   -- que su fila salía sin guía. Se juntan las de las hijas para que
+                   -- el master muestre la paquetería igual que una guía de 1 caja
+                   -- (tarea 1212).
+                   CASE WHEN p.is_master = true AND NULLIF(p.tracking_provider,'') IS NULL THEN (
+                     SELECT string_agg(cp.tracking_provider, ', ' ORDER BY cp.box_number)
+                       FROM packages cp WHERE cp.master_id = p.id AND NULLIF(cp.tracking_provider,'') IS NOT NULL
+                   ) ELSE NULL END AS children_provider_guides,
                    CASE
                      WHEN p.image_url IS NOT NULL THEN p.image_url
                      WHEN p.is_master = true AND (SELECT COUNT(*) FROM packages c WHERE c.master_id = p.id) > 0
@@ -1231,7 +1240,7 @@ export const getPackages = async (req: Request, res: Response): Promise<void> =>
 
         const { signS3UrlIfNeeded } = await import('./s3Service');
         const packages = await Promise.all(result.rows.map(async pkg => ({
-            id: pkg.id, tracking: pkg.tracking_internal, trackingProvider: pkg.tracking_provider,
+            id: pkg.id, tracking: pkg.tracking_internal, trackingProvider: pkg.tracking_provider || pkg.children_provider_guides || null,
             description: pkg.description,
             weight: pkg.weight ? parseFloat(pkg.weight) : null,
             dimensions: pkg.is_master ? null : {
@@ -2658,6 +2667,11 @@ export const getShipmentByTracking = async (req: Request, res: Response): Promis
         // Para masters TDI Express (y en general multipieza aéreo) el tracking_provider
         // vive en las CAJAS hijas, no en el master. Agregamos los distintos.
         let aggregatedOriginGuides: string | null = null;
+        // El NOMBRE del carrier proveedor (Amazon, FedEx…) también vive en las
+        // cajas hijas en un multipieza; sin agregarlo el escáner mostraba el
+        // "Carrier proveedor" del master en "—" aunque las hijas sí lo traían
+        // (tarea 1212).
+        let aggregatedOriginCarrier: string | null = null;
         if (pkg.is_master && (!pkg.tracking_provider || pkg.tracking_provider === '')) {
             const distinctOrigin = [
                 ...new Set(
@@ -2668,6 +2682,18 @@ export const getShipmentByTracking = async (req: Request, res: Response): Promis
             ];
             if (distinctOrigin.length > 0) {
                 aggregatedOriginGuides = distinctOrigin.join(', ');
+            }
+        }
+        if (pkg.is_master && (!pkg.origin_carrier || pkg.origin_carrier === '')) {
+            const distinctCarrier = [
+                ...new Set(
+                    children
+                        .map((c: any) => (c.origin_carrier || '').toString().trim())
+                        .filter((v: string) => v.length > 0)
+                ),
+            ];
+            if (distinctCarrier.length > 0) {
+                aggregatedOriginCarrier = distinctCarrier.join(', ');
             }
         }
 
@@ -2812,7 +2838,7 @@ export const getShipmentByTracking = async (req: Request, res: Response): Promis
                     kitProduct,
                     serviceType: pkg.service_type || null,
                     airTracking: airFno,
-                    originCarrier: pkg.origin_carrier || null,
+                    originCarrier: pkg.origin_carrier || aggregatedOriginCarrier || null,
                     trackingCourier: pkg.tracking_provider || aggregatedOriginGuides, // TDI Express: agregado de cajas hijas
                     // 🧾 Orden de pago registrada que contiene esta guía (RO-/PP-).
                     paymentOrderRef,
