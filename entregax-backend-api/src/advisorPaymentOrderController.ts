@@ -1444,6 +1444,10 @@ export const getAdvisorPaymentOrderDetail = async (req: Request, res: Response):
       // los asesores que el costo estaba mal (tarea 282).
       pobox: 0, paqueteria: 0, gex: 0, extra: 0,
       cargos_extra: 0, descuento: 0,
+      // Diferencia entre lo que suman los componentes PO Box y el total que
+      // cobró la orden (tarea 1209). Normalmente 0; se usa cuando el total
+      // congelado de la orden no cuadra con el flete/servicio actual.
+      ajuste: 0,
       paqueteria_collect: false, paqueteria_carrier: '' as string,
       // DHL se desglosa aparte: su cobro es importación + impuesto de aduana +
       // última milla, no servicio PO Box.
@@ -1527,8 +1531,34 @@ export const getAdvisorPaymentOrderDetail = async (req: Request, res: Response):
         // que el cliente adivine por qué el total no cuadra con el renglón.
         cost_breakdown.dhl_ajuste = redondear(montoBrutoOrden - cost_breakdown.dhl_total_guias);
       }
-      cost_breakdown.pobox = montoBrutoOrden
-        - cost_breakdown.paqueteria - cost_breakdown.gex - cost_breakdown.extra;
+      // PO Box / aéreo. Antes PO Box se DERIVABA como total − flete − gex − extra,
+      // y salía NEGATIVO cuando la orden se generó antes de sellar el flete: su
+      // total congelado no alcanza el flete actual de la guía, así que la resta se
+      // iba abajo de cero y el PDF mostraba un servicio PO Box negativo (tarea
+      // 1209). Ahora, cuando no cuadra, se muestra el servicio PO Box REAL (lo que
+      // suman los renglones) y la diferencia contra el total cobrado va como línea
+      // de 'ajuste', igual que DHL. El caso normal queda idéntico: ajuste = 0 y
+      // PO Box = el derivado de siempre. No se mueve ningún dato cobrado.
+      if (dhlItems.length === 0) {
+        const poboxRealRow = (await pool.query(
+          `SELECT COALESCE(SUM(COALESCE(pobox_service_cost, 0)), 0) AS pobox
+             FROM packages p
+            WHERE (p.id = ANY($1::int[]) AND NOT EXISTS (SELECT 1 FROM packages c WHERE c.master_id = p.id))
+               OR p.master_id = ANY($1::int[])`, [pkgIds])).rows[0];
+        const poboxReal = Number(poboxRealRow?.pobox) || 0;
+        const derivado = montoBrutoOrden
+          - cost_breakdown.paqueteria - cost_breakdown.gex - cost_breakdown.extra;
+        if (poboxReal > 0 && Math.abs(derivado - poboxReal) >= 0.5) {
+          cost_breakdown.pobox = Math.round(poboxReal * 100) / 100;
+          cost_breakdown.ajuste = Math.round((derivado - poboxReal) * 100) / 100;
+        } else {
+          cost_breakdown.pobox = Math.round(derivado * 100) / 100;
+          cost_breakdown.ajuste = 0;
+        }
+      } else {
+        cost_breakdown.pobox = montoBrutoOrden
+          - cost_breakdown.paqueteria - cost_breakdown.gex - cost_breakdown.extra;
+      }
     } catch (e) {
       console.error('[payment-orders] detail cost_breakdown:', e);
     }
