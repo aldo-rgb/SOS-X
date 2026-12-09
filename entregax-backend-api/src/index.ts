@@ -3647,18 +3647,20 @@ app.get('/api/dashboard/client', authenticateToken, async (req: AuthRequest, res
     const user = userQuery.rows[0];
     const boxId = user.box_id;
 
-    // 🔒 Bloqueo de verificación — cliente solo ve sus paquetes/saldos
-    // cuando AMBOS flags están alineados:
-    //   - is_verified = TRUE (lo lee la UI de perfil para el badge)
-    //   - verification_status ∈ {'verified','approved'}
-    // Si están desalineados (caso real: status='verified' pero
-    // is_verified=false porque la migración no actualizó ambas
-    // columnas) tratamos al cliente como pendiente. Mejor falso
-    // negativo que filtrar guías.
+    // 🔒 Bloqueo de verificación — el cliente ve sus paquetes/saldos si CUALQUIERA
+    // de las dos señales de verificación es positiva:
+    //   - verification_status ∈ {'verified','approved'} (la decisión de KYC)
+    //   - is_verified = TRUE (el flag que lee el badge del perfil)
+    // Antes se exigían LAS DOS (AND). Pero hay un hueco de migración donde el
+    // status quedó 'verified' y is_verified en FALSE: ~30 clientes YA verificados
+    // veían su portal web VACÍO ("no se ven guías en web", tarea 1192). La app no
+    // tiene este candado, por eso ahí sí salían. Un cliente solo queda bloqueado si
+    // AMBAS señales están en negativo (genuinamente sin verificar), así que no se
+    // filtra nada a quien no pasó KYC.
     const verificationStatus = String(user.verification_status || '').toLowerCase();
     const statusApproved = verificationStatus === 'approved' || verificationStatus === 'verified';
     const flagApproved = user.is_verified === true;
-    const isClientApproved = statusApproved && flagApproved;
+    const isClientApproved = statusApproved || flagApproved;
     console.log(
       `🔒 [dashboard/client] user=${userId} is_verified=${user.is_verified} ` +
       `verification_status="${user.verification_status}" → approved=${isClientApproved}`
