@@ -3019,7 +3019,27 @@ export const assignAdvisorShipmentInstructions = async (req: Request, res: Respo
       // Cada fila de dhl_shipments es una caja, así que el costo por caja se
       // escribe tal cual en cada fila; el panel suma national_cost_mxn del grupo.
       // "Por cobrar" (collect) → costo 0: lo paga el cliente al transportista.
-      const dhlCostPerBox = isCollectBool ? 0 : pqtxPerBox;
+      let dhlCarrier: string | null = carrierKey || null;
+      let dhlCollect = isCollectBool;
+      let dhlCostPerBox = isCollectBool ? 0 : pqtxPerBox;
+      // 🚚 eVISA en DHL es SIEMPRE prepagado ($400), nunca "Por cobrar" (tarea
+      // 1217). El catálogo tiene dos eVISA para DHL: 'evisa' (collect, $0) y
+      // 'evisa_pre' ($400). Si el asesor elige cualquiera de las dos, para DHL se
+      // normaliza a 'evisa_pre' y se cobra la tarifa del catálogo: eVISA no admite
+      // por cobrar en DHL, así la guía nunca queda en $0 y el renglón de última
+      // milla aparece en toda orden que la consuma. Raíz del patrón de 1209/1211.
+      const ckNormDhl = String(carrierKey || '').toLowerCase().replace(/[_\s]+/g, '');
+      if (ckNormDhl === 'evisa' || ckNormDhl === 'evisapre') {
+        dhlCarrier = 'evisa_pre';
+        dhlCollect = false;
+        if (dhlCostPerBox <= 0) {
+          try {
+            const etEv = await pool.query(
+              `SELECT price_label FROM carrier_service_options WHERE carrier_key = 'evisa_pre' LIMIT 1`);
+            dhlCostPerBox = parseFloat(String(etEv.rows[0]?.price_label || '').replace(/[^0-9.]/g, '')) || 400;
+          } catch { dhlCostPerBox = 400; }
+        }
+      }
       await pool.query(
         `UPDATE dhl_shipments SET
             delivery_address_id = $1,
@@ -3039,9 +3059,9 @@ export const assignAdvisorShipmentInstructions = async (req: Request, res: Respo
           WHERE id = $2
              OR (COALESCE(secondary_tracking, '') <> ''
                  AND secondary_tracking = (SELECT secondary_tracking FROM dhl_shipments WHERE id = $2))`,
-        [addressId, shipmentId, carrierKey || null, isCollectBool, dhlCostPerBox]
+        [addressId, shipmentId, dhlCarrier, dhlCollect, dhlCostPerBox]
       );
-      console.log(`🚚 [Instrucciones asesor DHL] ${uid} carrier=${carrierKey || '-'} collect=${isCollectBool} costo/caja=$${dhlCostPerBox}`);
+      console.log(`🚚 [Instrucciones asesor DHL] ${uid} carrier=${dhlCarrier || '-'} collect=${dhlCollect} costo/caja=$${dhlCostPerBox}`);
       await guardarAdjuntos('DHL');
     } else {
       return res.status(400).json({ error: `Tipo de envío no soportado: ${type}` });

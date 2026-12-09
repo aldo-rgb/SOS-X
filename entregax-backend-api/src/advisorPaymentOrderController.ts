@@ -689,6 +689,18 @@ export const createAdvisorPaymentOrder = async (req: Request, res: Response): Pr
         console.warn(`[orden-asesor] paquetería duplicada corregida. Asesor ${aid}, cliente ${client_id}.`);
         totalFinal = chk.total;
       }
+
+      // 🚚 eVISA en DHL es SIEMPRE prepagado ($400), nunca "Por cobrar" (tarea
+      // 1217). Última línea de defensa al crear la orden: toda guía DHL+eVISA sin
+      // flete sellado y sin pagar se sella a la tarifa del catálogo y el delta se
+      // suma al total, para que el renglón de última milla NUNCA se omita. La
+      // regla y el porqué viven en sellarEvisaDhlPrepagado (orderService).
+      const { sellarEvisaDhlPrepagado } = await import('./orderService');
+      const selloEvisa = await sellarEvisaDhlPrepagado(pool, dhlIds);
+      if (selloEvisa.delta > 0) {
+        totalFinal = Math.round((totalFinal + selloEvisa.delta) * 100) / 100;
+        console.log(`💳 [orden-asesor DHL] total +$${selloEvisa.delta.toFixed(2)} por eVISA prepagado → $${totalFinal.toFixed(2)}`);
+      }
     }
 
     // ── 3c. El total lo arma el servidor ────────────────────────────

@@ -1277,6 +1277,24 @@ export const createPoboxCashPayment = async (req: AuthRequest, res: Response): P
             } catch (e: any) {
                 console.error('[orden-pago] no pude expandir el grupo DHL:', e?.message);
             }
+
+            // 🚚 eVISA en DHL es SIEMPRE prepagado ($400), nunca "Por cobrar"
+            // (tarea 1217, orden de CLIENTE UW-78226B2E: 9 guías eVISA collect
+            // salieron sin cobrar los $400 de última milla). Última línea de
+            // defensa al crear la orden: toda guía DHL+eVISA sin flete sellado y
+            // sin pagar se sella a la tarifa del catálogo y el delta se suma al
+            // total. La regla vive en sellarEvisaDhlPrepagado (orderService); se
+            // corre DESPUÉS de expandir el grupo para cubrir todas las cajas.
+            try {
+                const { sellarEvisaDhlPrepagado } = await import('./orderService');
+                const sello = await sellarEvisaDhlPrepagado(pool, filteredPackageIds);
+                if (sello.delta > 0) {
+                    finalTotalAmount = Math.round((Number(finalTotalAmount) + sello.delta) * 100) / 100;
+                    console.log(`💳 [orden-pago DHL] total +$${sello.delta.toFixed(2)} por eVISA prepagado → $${Number(finalTotalAmount).toFixed(2)} (user ${userId}).`);
+                }
+            } catch (e: any) {
+                console.warn('[orden-pago DHL] no pude sellar eVISA prepagado:', e?.message);
+            }
         }
 
         // ✈️ Aereo sin costear: el total lo arma el servidor, con el TC sellado.

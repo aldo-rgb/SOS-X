@@ -143,3 +143,58 @@ export const corregirTotalDhlDuplicado = async (
         return { total, corregido: false, esperado: total, nacional: 0 };
     }
 };
+
+/**
+ * eVISA en DHL es SIEMPRE prepagado ($400), nunca "Por cobrar".
+ *
+ * El catálogo tiene DOS eVISA para el servicio DHL: 'evisa' (Por cobrar /
+ * collect, $0 — lo paga el cliente al transportista al recibir) y 'evisa_pre'
+ * ($400 prepagado). Cuando la dirección del cliente traía 'evisa' por default, la
+ * guía DHL salía en collect y la orden NO cobraba los $400 de última milla: el
+ * renglón ni aparecía, aunque cliente/asesor eligiera "prepagada". Mismo patrón
+ * que la paquetería sin sellar de 1209/1211, ahora en DHL+eVISA (tarea 1217).
+ *
+ * Decisión de negocio: para DHL eVISA no admite "por cobrar". Esta función es la
+ * última línea de defensa: toda guía DHL+eVISA SIN flete sellado y SIN pagar se
+ * normaliza a 'evisa_pre', se le sella la tarifa del catálogo ($400) y se ajusta
+ * su total/saldo. `monto_pagado = 0` garantiza que NO toca guías ya pagadas ni el
+ * histórico. Devuelve cuántas selló y el delta a sumar al total de la orden.
+ */
+export const sellarEvisaDhlPrepagado = async (
+    db: Db,
+    dhlIds: number[]
+): Promise<{ sealed: number; perBox: number; delta: number; ids: number[] }> => {
+    const ids = (dhlIds || []).map(Number).filter(Number.isFinite);
+    if (ids.length === 0) return { sealed: 0, perBox: 0, delta: 0, ids: [] };
+    try {
+        const et = await db.query(
+            `SELECT price_label FROM carrier_service_options WHERE carrier_key = 'evisa_pre' LIMIT 1`
+        );
+        const perBox = parseFloat(String(et.rows[0]?.price_label || '').replace(/[^0-9.]/g, '')) || 400;
+        if (perBox <= 0) return { sealed: 0, perBox: 0, delta: 0, ids: [] };
+        const r = await db.query(
+            `UPDATE dhl_shipments
+                SET national_carrier = 'evisa_pre',
+                    national_cost_mxn = $2,
+                    total_cost_mxn = COALESCE(total_cost_mxn, 0) + $2,
+                    saldo_pendiente = COALESCE(total_cost_mxn, 0) + $2 - COALESCE(monto_pagado, 0),
+                    updated_at = NOW()
+              WHERE id = ANY($1::int[])
+                AND LOWER(REPLACE(REPLACE(COALESCE(national_carrier, ''), '_', ''), ' ', '')) IN ('evisa', 'evisapre')
+                AND COALESCE(national_cost_mxn, 0) = 0
+                AND COALESCE(monto_pagado, 0) = 0
+                AND paid_at IS NULL
+              RETURNING id`,
+            [ids, perBox]
+        );
+        const sealedIds = r.rows.map((x: any) => Number(x.id));
+        const delta = Math.round(perBox * sealedIds.length * 100) / 100;
+        if (sealedIds.length > 0) {
+            console.log(`💳 [DHL eVISA] prepagado sellado $${perBox} en ${sealedIds.length} guía(s): ${sealedIds.join(', ')}; delta +$${delta.toFixed(2)}`);
+        }
+        return { sealed: sealedIds.length, perBox, delta, ids: sealedIds };
+    } catch (e: any) {
+        console.warn('[DHL eVISA] no pude sellar prepagado:', e?.message);
+        return { sealed: 0, perBox: 0, delta: 0, ids: [] };
+    }
+};
