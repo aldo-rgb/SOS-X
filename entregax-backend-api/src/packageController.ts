@@ -4550,9 +4550,21 @@ export const getMyPackages = async (req: Request, res: Response): Promise<void> 
                     }
 
                     const totalMxn = poboxMxn + gexTotal + shipping;
-                    const saldo = totalMxn > 0
-                        ? Math.max(0, totalMxn - pagado)
-                        : (pkg.saldo_pendiente ? parseFloat(pkg.saldo_pendiente) : 0);
+                    // Guía YA liquidada: el cobro PO Box deja client_paid=TRUE y
+                    // saldo_pendiente=0 pero NO escribe monto_pagado (queda en 0).
+                    // Este recálculo hacía total − monto_pagado = total completo y
+                    // sobreescribía el saldo 0, así que una guía pagada por la app
+                    // volvía a aparecer con saldo pendiente en el cliente (tarea 1208,
+                    // TKT-2026-4162; mismo origen que 1190). Si ya está liquidada, 0.
+                    const yaLiquidada = pkg.client_paid === true
+                        || (pkg.saldo_pendiente != null
+                            && parseFloat(pkg.saldo_pendiente) <= 0
+                            && parseFloat(pkg.assigned_cost_mxn) > 0);
+                    const saldo = yaLiquidada
+                        ? 0
+                        : (totalMxn > 0
+                            ? Math.max(0, totalMxn - pagado)
+                            : (pkg.saldo_pendiente ? parseFloat(pkg.saldo_pendiente) : 0));
 
                     return {
                         saldo_pendiente: saldo,
