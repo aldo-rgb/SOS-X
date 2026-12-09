@@ -2011,6 +2011,19 @@ export const confirmDeliveryBulk = async (req: Request, res: Response): Promise<
         const hasNationalTrackingColumn = await hasPackageColumn('national_tracking');
         const hasAssignedDriverColumnBulk = await hasPackageColumn('assigned_driver_id');
 
+        // La foto/firma es LA MISMA para todo el lote: se sube a S3 UNA sola vez y
+        // se reusa su URL en cada caja. Antes se subía dentro del loop (una vez por
+        // caja): con 47 guías eran 47 subidas a S3 y la pantalla del repartidor se
+        // quedaba "Registrando..." minutos hasta colgarse (reporte de Roman).
+        let sharedPhotoUrl: string | null = null;
+        if (hasDeliveryPhotoColumn && photoBase64) {
+            try {
+                sharedPhotoUrl = (await persistBase64ToS3(photoBase64, `deliveries/bulk/${driverId}-${Date.now()}`)) || null;
+            } catch (e: any) {
+                console.warn('[BULK] no se pudo subir la foto una sola vez, se omite:', e?.message);
+            }
+        }
+
         for (const pkg of packages) {
             const { internalGuide, carrierGuide, selectedCarrierName } = pkg;
 
@@ -2091,10 +2104,9 @@ export const confirmDeliveryBulk = async (req: Request, res: Response): Promise<
                     setParts.push(`assigned_driver_id = COALESCE(assigned_driver_id, $${values.length})`);
                 }
 
-                if (hasDeliveryPhotoColumn && photoBase64) {
-                    // Subir a S3 y guardar la URL (no base64) para no inflar la DB.
-                    const storedPhoto = await persistBase64ToS3(photoBase64, `packages/${packageId}/delivery-photo`);
-                    values.push(storedPhoto);
+                if (hasDeliveryPhotoColumn && sharedPhotoUrl) {
+                    // URL de la foto ya subida una sola vez para todo el lote.
+                    values.push(sharedPhotoUrl);
                     setParts.push(`delivery_photo = $${values.length}`);
                 }
 

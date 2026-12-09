@@ -602,10 +602,14 @@ export default function DeliveryConfirmScreen({ navigation, route }: any) {
       const deliveredOk: string[] = [];
       const deliveredErr: string[] = [];
 
-      for (const pkg of allPackages) {
+      if (allPackages.length > 1) {
+        // LOTE: una sola llamada con todas las guías y la MISMA firma/foto. Antes
+        // se hacía un POST por caja (cada uno subiendo la foto base64): con 47
+        // guías la pantalla se quedaba "Registrando..." minutos y se colgaba
+        // (reporte de Roman). El backend sube la foto una vez y marca todas.
         try {
-          const res = await api.post('/api/driver/confirm-delivery', {
-            barcode: pkg.tracking_number,
+          const res = await api.post('/api/driver/confirm-delivery-bulk', {
+            packages: allPackages.map(p => ({ internalGuide: p.tracking_number })),
             signatureBase64: signature,
             photoBase64: photoToUse,
             recipientName: requiresCarrierScan ? '' : trimmedRecipientName,
@@ -613,24 +617,60 @@ export default function DeliveryConfirmScreen({ navigation, route }: any) {
           }, {
             headers: token ? { Authorization: `Bearer ${token}` } : undefined,
           });
-          if (res.data?.success) {
-            deliveredOk.push(pkg.tracking_number);
-          } else {
-            deliveredErr.push(`${pkg.tracking_number}: respuesta inesperada`);
-          }
+          const okCount = Array.isArray(res.data?.confirmed)
+            ? res.data.confirmed.length
+            : allPackages.length;
+          for (let i = 0; i < okCount; i++) deliveredOk.push('ok');
+          const errList = Array.isArray(res.data?.errors) ? res.data.errors : [];
+          for (const er of errList) deliveredErr.push(String(er));
         } catch (e: any) {
           if (isNetworkError(e)) {
-            // Sin internet → guardar en cola offline para sync posterior
-            await enqueueDelivery({
+            // Sin internet → encolar cada caja para sync posterior
+            for (const pkg of allPackages) {
+              await enqueueDelivery({
+                barcode: pkg.tracking_number,
+                signatureBase64: signature,
+                photoBase64: photoToUse,
+                recipientName: requiresCarrierScan ? '' : trimmedRecipientName,
+                notes: notes,
+              });
+              deliveredOk.push(pkg.tracking_number);
+            }
+          } else {
+            deliveredErr.push(e.response?.data?.error || e.message || 'error');
+          }
+        }
+      } else {
+        for (const pkg of allPackages) {
+          try {
+            const res = await api.post('/api/driver/confirm-delivery', {
               barcode: pkg.tracking_number,
               signatureBase64: signature,
               photoBase64: photoToUse,
               recipientName: requiresCarrierScan ? '' : trimmedRecipientName,
               notes: notes,
+            }, {
+              headers: token ? { Authorization: `Bearer ${token}` } : undefined,
             });
-            deliveredOk.push(pkg.tracking_number); // Contar como OK para UX
-          } else {
-            deliveredErr.push(`${pkg.tracking_number}: ${e.response?.data?.error || e.message || 'error'}`);
+            if (res.data?.success) {
+              deliveredOk.push(pkg.tracking_number);
+            } else {
+              deliveredErr.push(`${pkg.tracking_number}: respuesta inesperada`);
+            }
+          } catch (e: any) {
+            if (isNetworkError(e)) {
+              // Sin internet → guardar en cola offline para sync posterior
+              await enqueueDelivery({
+                barcode: pkg.tracking_number,
+                signatureBase64: signature,
+                photoBase64: photoToUse,
+                recipientName: requiresCarrierScan ? '' : trimmedRecipientName,
+                notes: notes,
+              });
+              deliveredOk.push(pkg.tracking_number); // Contar como OK para UX
+            } else {
+              deliveredErr.push(`${pkg.tracking_number}: ${e.response?.data?.error || e.message || 'error'}`);
+            }
           }
         }
       }
