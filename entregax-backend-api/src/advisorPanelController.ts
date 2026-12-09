@@ -2887,6 +2887,68 @@ export const assignAdvisorShipmentInstructions = async (req: Request, res: Respo
         const { logFleteCeroSiAplica } = require('./packageController');
         await logFleteCeroSiAplica(pool, shipmentId, 'assignAdvisorShipmentInstructions');
       } catch { /* no-op */ }
+
+      // 🧮 Resellar el SALDO PO Box tras asignar (tarea 1206, TKT-2026-4161).
+      // El UPDATE de arriba sella national_shipping_cost (el flete) pero NO
+      // recalculaba assigned_cost_mxn ni saldo_pendiente, así que el saldo se
+      // quedaba en la base sin el flete. La orden de pago lee ese saldo, por eso
+      // la pantalla de instrucciones mostraba el flete pero la orden salía sin él
+      // (US-4540013590: se veía $1,274.90 y la orden salió en $598.90, justo los
+      // $676 del flete). Se recalcula con la MISMA cuenta canónica que usa la
+      // orden (base + flete + GEX + ajustes), solo para PO Box.
+      try {
+        const svcRow = (await pool.query(
+          `SELECT UPPER(COALESCE(service_type::text, '')) AS svc FROM packages WHERE id = $1`, [shipmentId])).rows[0];
+        if (String(svcRow?.svc || '') === 'POBOX_USA') {
+          // Red de seguridad: si es Paquete Express pagado y quedó SIN flete
+          // sellado (national_shipping_cost en 0), sellarlo ahora con la misma
+          // cotización (piso $400/caja) que usa la generación de guía (fix 1175).
+          // Así el saldo de abajo ya lo incluye aunque el sellado de arriba no
+          // haya corrido (p. ej. carrier normalizado distinto).
+          try {
+            const cur = (await pool.query(
+              `SELECT national_carrier, is_collect, COALESCE(national_shipping_cost, 0) AS flete,
+                      COALESCE(total_boxes, 1) AS cajas, assigned_address_id, user_id
+                 FROM packages WHERE id = $1`, [shipmentId])).rows[0];
+            const norm = String(cur?.national_carrier || '').toLowerCase().replace(/[_\s]+/g, '');
+            if (cur && norm === 'paqueteexpress' && !cur.is_collect && !(Number(cur.flete) > 0)) {
+              const { fleteDePqtxDeLaGuia } = require('./packageController');
+              const cajas = Math.max(1, parseInt(cur.cajas, 10) || 1);
+              const flete = Number(await fleteDePqtxDeLaGuia(
+                pool, shipmentId, cur.assigned_address_id || null, cajas, cur.user_id || null));
+              if (flete > 0) {
+                await pool.query(
+                  `UPDATE packages SET national_shipping_cost = $2, updated_at = NOW()
+                    WHERE id = $1 AND COALESCE(national_shipping_cost, 0) = 0`, [shipmentId, flete]);
+                console.log(`🚚 [Flete PO Box asesor] ${uid}: sellado faltante $${flete}`);
+              }
+            }
+          } catch (e2: any) {
+            console.warn(`[Flete PO Box asesor] no se pudo sellar el flete de ${uid}:`, e2?.message);
+          }
+
+          const { totalCanonicoDeOrden } = require('./totalDeOrden');
+          const row = (await pool.query(
+            `SELECT COALESCE(NULLIF(registered_exchange_rate, 0), 0) AS tc, COALESCE(monto_pagado, 0) AS pagado
+               FROM packages WHERE id = $1`, [shipmentId])).rows[0] || {};
+          const canon = await totalCanonicoDeOrden(pool, [shipmentId], null, Number(row.tc) || 0);
+          if (canon && canon.total > 0) {
+            const pagado = Number(row.pagado) || 0;
+            const saldo = Math.max(0, Math.round((canon.total - pagado) * 100) / 100);
+            await pool.query(
+              `UPDATE packages
+                  SET assigned_cost_mxn = $2,
+                      saldo_pendiente = $3,
+                      client_paid = ($3 <= 0.01),
+                      updated_at = NOW()
+                WHERE id = $1`,
+              [shipmentId, canon.total, saldo]);
+            console.log(`🧮 [Saldo PO Box asesor] ${uid}: total $${canon.total} (base ${canon.base} + flete ${canon.flete} + gex ${canon.gex} + ajustes ${canon.ajustes}) → saldo $${saldo}`);
+          }
+        }
+      } catch (e: any) {
+        console.warn(`[Saldo PO Box asesor] no se pudo recalcular el saldo de ${uid}:`, e?.message);
+      }
     } else if (type === 'MAR') {
       const marCheck = await pool.query(`
         SELECT mo.id, mo.user_id FROM maritime_orders mo
