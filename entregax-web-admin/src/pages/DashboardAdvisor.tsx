@@ -1258,7 +1258,10 @@ export default function DashboardAdvisor() {
     if (!ok) return;
     setPayingWalletId(rowKey);
     try {
-      const res = await api.post(`/advisor/payment-orders/${op.id}/apply-wallet`, { wallet_amount: aplicar });
+      // source distingue si el id es de advisor_payment_orders o de pobox_payments
+      // (sus ids se traslapan); sin esto el backend resolvía la orden equivocada
+      // y el asesor no podía pagar con el saldo (tarea 1183).
+      const res = await api.post(`/advisor/payment-orders/${op.id}/apply-wallet`, { wallet_amount: aplicar, source: op.created_by });
       setSnackbar({
         open: true,
         message: res.data?.completed

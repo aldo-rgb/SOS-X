@@ -1012,24 +1012,31 @@ export const advisorApplyWalletToOrder = async (req: Request, res: Response): Pr
     const orderId = parseInt(String(req.params.id), 10);
     if (!orderId || Number.isNaN(orderId)) return res.status(400).json({ error: 'ID de orden inválido' });
 
-    // La orden del asesor puede venir como id de pobox_payments (la del cliente)
-    // o como id de advisor_payment_orders (la que creó el asesor, que apunta a
-    // su pobox_payment_id). Se resuelve al pobox_payment real, con el candado de
-    // que el cliente sea del asesor (o que el rol vea todas).
+    // La orden del asesor puede venir como id de advisor_payment_orders (la que
+    // creó el asesor, con created_by='advisor' en la lista) o como id de
+    // pobox_payments (la del cliente, created_by='client'). OJO: los ids de las
+    // DOS tablas se traslapan (ambas SERIAL), así que buscar pobox_payments.id
+    // PRIMERO resolvía la orden del asesor (p.ej. apo 1318) a la pobox 1318 de
+    // OTRO cliente → 403 "no es de un cliente tuyo", y el asesor nunca podía pagar
+    // (tarea 1183). Se resuelve por `source` que manda la app; sin él (app vieja),
+    // se prueba primero advisor_payment_orders, que es el caso del botón del asesor.
+    const source = String((req.body || {}).source || '').toLowerCase();
     const todas = veTodasLasOrdenes(req);
     const r = await pool.query(
-      `SELECT pp.id, pp.user_id,
-              (COALESCE(u.advisor_id,0) = $2 OR COALESCE(u.referred_by_id,0) = $2) AS es_suyo
-         FROM pobox_payments pp JOIN users u ON u.id = pp.user_id
-        WHERE pp.id = $1
-        UNION ALL
-        SELECT pp2.id, pp2.user_id,
-              (apo.advisor_id = $2) AS es_suyo
-         FROM advisor_payment_orders apo
-         JOIN pobox_payments pp2 ON pp2.id = apo.pobox_payment_id
-        WHERE apo.id = $1
-        LIMIT 1`,
-      [orderId, aid]
+      `SELECT id, user_id, es_suyo FROM (
+         SELECT pp2.id, pp2.user_id, (apo.advisor_id = $2) AS es_suyo,
+                CASE WHEN $3 = 'advisor' THEN 0 ELSE 2 END AS prio
+           FROM advisor_payment_orders apo
+           JOIN pobox_payments pp2 ON pp2.id = apo.pobox_payment_id
+          WHERE apo.id = $1 AND ($3::text = '' OR $3 = 'advisor')
+         UNION ALL
+         SELECT pp.id, pp.user_id,
+                (COALESCE(u.advisor_id,0) = $2 OR COALESCE(u.referred_by_id,0) = $2) AS es_suyo,
+                CASE WHEN $3 = 'client' THEN 0 ELSE 1 END AS prio
+           FROM pobox_payments pp JOIN users u ON u.id = pp.user_id
+          WHERE pp.id = $1 AND ($3::text = '' OR $3 = 'client')
+       ) q ORDER BY prio LIMIT 1`,
+      [orderId, aid, source]
     );
     if (r.rowCount === 0) return res.status(404).json({ error: 'Orden no encontrada' });
     const ord = r.rows[0];

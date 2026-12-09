@@ -909,7 +909,10 @@ export default function AdvisorPaymentOrdersScreen({ navigation, route }: any) {
                 const res = await fetch(`${API_URL}/api/advisor/payment-orders/${o.id}/apply-wallet`, {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-                  body: JSON.stringify({ wallet_amount: aplicar }),
+                  // source distingue de qué tabla es el id (apo vs pobox): sus ids
+                  // se traslapan y sin esto el backend resolvía la orden equivocada
+                  // (tarea 1183).
+                  body: JSON.stringify({ wallet_amount: aplicar, source: (o as any).created_by || 'advisor' }),
                 });
                 const data = await res.json().catch(() => ({}));
                 if (!res.ok) {
