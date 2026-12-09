@@ -1388,6 +1388,13 @@ export const getDriverRouteToday = async (req: Request, res: Response): Promise<
             route: {
                 totalAssigned, loadedToday, deliveredToday,
                 pendingToLoad, paqueteriaCount, requireLabelToLoad: reqLabel, requirePoboxInstructions: reqPobox,
+                // Solo CDMX (sucursal 2): sus cajas suelen no caer en el carrier
+                // "local/DHL" con que la app cuenta los pendientes, así que el
+                // manifiesto se vacía antes de tiempo y la pantalla cantaba
+                // "listo" dejando el resto para cargar de una por una. Con esta
+                // bandera la app de CDMX mantiene el escáner activo para seguir
+                // cargando en serie. MTY (sucursal 1) no se toca.
+                allowExtraLoading: Number(driverBranchId) === 2,
                 pendingPackages: visiblePending,
                 loadedPackages: loadedRes.rows,
                 deliveredPackages: deliveredTodayRes.rows,

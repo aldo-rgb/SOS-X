@@ -38,6 +38,9 @@ interface RouteData {
   deliveredToday: number;
   pendingToLoad: number;
   requireLabelToLoad?: boolean;
+  // Solo CDMX: mantener el escáner activo tras completar el manifiesto para
+  // seguir cargando cajas extra en serie (ver backend getDriverRouteToday).
+  allowExtraLoading?: boolean;
   pendingPackages: PackageItem[];
   loadedPackages: PackageItem[];
 }
@@ -806,6 +809,11 @@ export default function LoadingVanScreen({ navigation, route }: any) {
   const isLoadComplete = routeData
     ? filteredPending.length === 0 && routeData.loadedToday > 0
     : false;
+  // Solo CDMX: aunque el manifiesto ya esté "completo", el escáner sigue
+  // montado para poder cargar cajas extra en serie. En MTY (bandera ausente)
+  // todo queda igual que antes: al completar se muestra la pantalla de listo.
+  const allowExtraLoading = routeData?.allowExtraLoading === true;
+  const showScanner = !isLoadComplete || allowExtraLoading;
 
   const handleGoToRoute = () => {
     if (!isLoadComplete && filteredPending.length > 0) {
@@ -918,8 +926,25 @@ export default function LoadingVanScreen({ navigation, route }: any) {
         )}
       </View>
 
+      {/* CDMX: cuando el manifiesto ya está completo pero el escáner sigue
+          activo, un banner avisa que puede seguir cargando cajas extra en
+          serie y deja el acceso directo a la ruta. No bloquea el escáner. */}
+      {allowExtraLoading && isLoadComplete && (
+        <View style={styles.extraLoadBanner}>
+          <MaterialIcons name="check-circle" size={22} color="#2E7D32" />
+          <View style={{ flex: 1 }}>
+            <Text style={styles.extraLoadBannerTitle}>Manifiesto cargado</Text>
+            <Text style={styles.extraLoadBannerSub}>Puedes seguir escaneando cajas extra o ir a la ruta</Text>
+          </View>
+          <TouchableOpacity style={styles.extraLoadBannerBtn} onPress={handleGoToRoute}>
+            <MaterialIcons name="map" size={16} color="#fff" />
+            <Text style={styles.extraLoadBannerBtnText}>Ir a ruta</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
       {/* Scanner or Success View */}
-      {!isLoadComplete ? (
+      {showScanner ? (
         <View style={styles.scannerSection}>
           {scanMode === 'camera' ? (
             <>
@@ -1282,8 +1307,8 @@ export default function LoadingVanScreen({ navigation, route }: any) {
       {/* Bottom Actions - Solo si hay paquetes cargados pero no está completo */}
       {!isLoadComplete && scannedCount > 0 && (
         <View style={styles.bottomActions}>
-          <TouchableOpacity 
-            style={[styles.continueButton, styles.buttonOutline]} 
+          <TouchableOpacity
+            style={[styles.continueButton, styles.buttonOutline]}
             onPress={handleGoToRoute}
           >
             <MaterialIcons name="warning" size={20} color="#F05A28" />
@@ -1291,6 +1316,7 @@ export default function LoadingVanScreen({ navigation, route }: any) {
           </TouchableOpacity>
         </View>
       )}
+
 
       {/* Modal: Lista de Paquetes */}
       <Modal
@@ -1826,6 +1852,42 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     padding: 30,
+  },
+  extraLoadBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginHorizontal: 16,
+    marginBottom: 8,
+    padding: 12,
+    backgroundColor: '#E8F5E9',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#A5D6A7',
+  },
+  extraLoadBannerTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#2E7D32',
+  },
+  extraLoadBannerSub: {
+    fontSize: 12,
+    color: '#4C7A4F',
+    marginTop: 1,
+  },
+  extraLoadBannerBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#2E7D32',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+  },
+  extraLoadBannerBtnText: {
+    color: '#fff',
+    fontSize: 13,
+    fontWeight: '700',
   },
   successIcon: {
     marginBottom: 20,
