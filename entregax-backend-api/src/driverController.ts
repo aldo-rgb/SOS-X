@@ -1360,9 +1360,17 @@ export const getDriverRouteToday = async (req: Request, res: Response): Promise<
                 };
                 // Entrega LOCAL del driver: no es handoff Y (es DHL o carrier local).
                 const isLocalDelivery = (p: any) => !isCourierHandoff(p) && (p.is_dhl_shipment || isLocalCarrier(String(p.national_carrier || '')));
-                // pendingToLoad = entregas LOCALES pendientes con etiqueta (Salidas Locales).
+                // CDMX despacha entrega local y eVISA con GUÍA INTERNA (AIR/CN/LOG),
+                // sin etiqueta de courier externo. Exigir has_label dejaba esas
+                // cajas fuera de Salidas Locales y Paqueterías aunque estuvieran
+                // listas. Si ya tiene instrucciones, su etiqueta interna está
+                // impresa (igual criterio que scan-load). Solo CDMX (sucursal 2);
+                // MTY no se toca.
+                const esCdmx = Number(driverBranchId) === 2;
+                const listoParaSalir = (p: any) => p.has_label || (esCdmx && !!p.assigned_address_id);
+                // pendingToLoad = entregas LOCALES pendientes listas (Salidas Locales).
                 const pendingToLoad = reqLabel
-                    ? visiblePending.filter(p => p.has_label && isLocalDelivery(p)).length
+                    ? visiblePending.filter(p => listoParaSalir(p) && isLocalDelivery(p)).length
                     : visiblePending.filter(p => isLocalDelivery(p)).length;
                 const loadedToday = loadedRes.rows.length;
                 // "Asignados Hoy" es el TOTAL (umbral): todo lo pendiente visible (local +
@@ -1379,7 +1387,7 @@ export const getDriverRouteToday = async (req: Request, res: Response): Promise<
                     if (!isCourierHandoff(p)) return false;
                     const isLoaded = String(p.delivery_status || '').includes('out_for_delivery')
                                   || String(p.delivery_status || '').includes('in_transit');
-                    if (!isLoaded && reqLabel && !p.has_label) return false;
+                    if (!isLoaded && reqLabel && !listoParaSalir(p)) return false;
                     return true;
                 }).length;
 
@@ -1395,6 +1403,9 @@ export const getDriverRouteToday = async (req: Request, res: Response): Promise<
                 // bandera la app de CDMX mantiene el escáner activo para seguir
                 // cargando en serie. MTY (sucursal 1) no se toca.
                 allowExtraLoading: Number(driverBranchId) === 2,
+                // CDMX: la app relaja el requisito de etiqueta externa en las
+                // listas de salida (local/eVISA se despachan con guía interna).
+                isCdmxBranch: esCdmx,
                 pendingPackages: visiblePending,
                 loadedPackages: loadedRes.rows,
                 deliveredPackages: deliveredTodayRes.rows,

@@ -41,6 +41,9 @@ interface RouteData {
   // Solo CDMX: mantener el escáner activo tras completar el manifiesto para
   // seguir cargando cajas extra en serie (ver backend getDriverRouteToday).
   allowExtraLoading?: boolean;
+  // Solo CDMX: relajar el requisito de etiqueta externa (local/eVISA salen con
+  // guía interna; basta con tener instrucciones).
+  isCdmxBranch?: boolean;
   pendingPackages: PackageItem[];
   loadedPackages: PackageItem[];
 }
@@ -706,10 +709,15 @@ export default function LoadingVanScreen({ navigation, route }: any) {
   };
   const requireLabelFlag = routeData?.requireLabelToLoad ?? true;
   const isLocalOrDhl = (p: PackageItem) => p.is_dhl_shipment || isLocalCarrierFn(p.national_carrier);
+  // CDMX despacha local/eVISA con guía interna (sin etiqueta de courier). Una
+  // caja con instrucciones ya está lista aunque no tenga etiqueta externa.
+  const isCdmxBranch = routeData?.isCdmxBranch === true;
+  const tieneEtiquetaOInstrucciones = (p: PackageItem) =>
+    !!p.has_label || (isCdmxBranch && !!p.assigned_address_id);
   const filteredPending = routeData
     ? requireLabelFlag
-      // Toggle "Requerir Etiqueta Impresa" ON: locales + dhl_shipments que ya tienen etiqueta
-      ? routeData.pendingPackages.filter(p => isLocalOrDhl(p) && !!p.has_label)
+      // Toggle "Requerir Etiqueta Impresa" ON: locales + dhl_shipments listos
+      ? routeData.pendingPackages.filter(p => isLocalOrDhl(p) && tieneEtiquetaOInstrucciones(p))
       // Toggle OFF: todos los locales + dhl_shipments (sin filtro de etiqueta)
       : routeData.pendingPackages.filter(p => isLocalOrDhl(p))
     : [];

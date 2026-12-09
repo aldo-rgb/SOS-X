@@ -166,6 +166,10 @@ export default function DriverHomeScreen({ navigation, route }: any) {
     setPendingPackagesList(pendingPackages);
     const requireLabel = route.requireLabelToLoad ?? true;
     setRequireLabelToLoad(requireLabel);
+    // CDMX despacha local/eVISA con guía interna (sin etiqueta de courier). Una
+    // caja con instrucciones ya está lista aunque no tenga etiqueta externa.
+    const isCdmx = route.isCdmxBranch === true;
+    const listoParaSalir = (p: any) => !!p.has_label || (isCdmx && !!p.assigned_address_id);
     const isLocalCarrier = (c: string) => {
       const s = String(c || '').toLowerCase();
       return !s || s.includes('local') || s.includes('entregax') || s.includes('pickup') || s.includes('pick up') || s.includes('bodega');
@@ -194,7 +198,7 @@ export default function DriverHomeScreen({ navigation, route }: any) {
       const rawCarrier = p.national_carrier || '';
       if (!rawCarrier || isLocalCarrier(rawCarrier)) return;
       const isLoaded = String(p.delivery_status || '').includes('out_for_delivery') || String(p.delivery_status || '').includes('in_transit');
-      if (!isLoaded && requireLabel && !p.has_label) return;
+      if (!isLoaded && requireLabel && !listoParaSalir(p)) return;
       const c = canonicalCarrier(rawCarrier);
       if (!carrierMap[c]) carrierMap[c] = [];
       carrierMap[c].push(p);
