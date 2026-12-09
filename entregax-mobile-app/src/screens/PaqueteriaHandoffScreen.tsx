@@ -171,6 +171,21 @@ export default function PaqueteriaHandoffScreen({ navigation, route }: any) {
     p => !completed.find(c => c.packageId === p.id)
   );
 
+  // El formato de la guía interna depende del servicio: PO Box es US-, pero las
+  // cajas aéreas/marítimas (CDMX: Evisa Pre, TDI, etc.) son AIR-/LOG-/TDX-. El
+  // texto estaba fijo en "US-XXXX" y mandaba a CDMX a escanear la etiqueta
+  // equivocada. Se deduce el prefijo real de las cajas de esta lista.
+  const guiaFormato = (() => {
+    const prefs = [...new Set(
+      filteredInitial
+        .map(p => (String(p.tracking_number || '').toUpperCase().match(/^(US|AIR|LOG|TDX|TRK)/) || [])[1])
+        .filter(Boolean) as string[]
+    )];
+    if (prefs.length === 1) return `${prefs[0]}-XXXX`;
+    if (prefs.length > 1) return prefs.map(x => `${x}-`).join(' o ') + 'XXXX';
+    return 'US-, AIR- o LOG-';
+  })();
+
   useEffect(() => {
     AsyncStorage.getItem(PAQUETERIA_SCAN_KEY).then(saved => {
       if (saved === 'scanner' || saved === 'camera') {
@@ -515,7 +530,7 @@ export default function PaqueteriaHandoffScreen({ navigation, route }: any) {
           <View style={styles.phaseRow}>
             <View style={[styles.phaseDot, scanPhase === 'internal' && styles.phaseDotActive]} />
             <Text style={[styles.phaseLabel, scanPhase === 'internal' && styles.phaseLabelActive]}>
-              1. Guía interna (US-XXXX)
+              1. Guía interna ({guiaFormato})
             </Text>
           </View>
         )}
@@ -529,7 +544,7 @@ export default function PaqueteriaHandoffScreen({ navigation, route }: any) {
         )}
         {mode === 'cargar_unidad' && (
           <Text style={[styles.phaseLabel, styles.phaseLabelActive]}>
-            Escanea guía interna (US-XXXX)
+            Escanea guía interna ({guiaFormato})
           </Text>
         )}
         {scanPhase === 'external' && confirmedTracking ? (

@@ -2908,21 +2908,21 @@ export const paqueteriaHandoffScan = async (req: Request, res: Response): Promis
                     return res.status(400).json({
                         error: `⚠️ ${code} es una guía de paquetería, no una guía interna`,
                         ayuda: `Ya está registrada en la caja ${yaRegistrada.rows[0].tracking_internal}. `
-                             + `En el paso 1 escanea la etiqueta de EntregaX de la caja (la que empieza con US-). `
+                             + `En el paso 1 escanea la etiqueta de EntregaX de la caja (la que empieza con US-, AIR- o LOG-). `
                              + `La etiqueta de la paquetería va en el paso 2.`,
                     });
                 }
                 if (/^[GP]\d{4}[0-9A-F]{6}$/.test(code)) {
                     return res.status(400).json({
                         error: `⚠️ ${code} es una etiqueta de Paquetexpress, no la guía interna`,
-                        ayuda: 'Primero escanea la etiqueta de EntregaX de la caja (la que empieza con US-). '
+                        ayuda: 'Primero escanea la etiqueta de EntregaX de la caja (la que empieza con US-, AIR- o LOG-). '
                              + 'Cuando el sistema la acepte, escanea la etiqueta de Paquetexpress pegada en esa MISMA caja.',
                     });
                 }
                 return res.status(404).json({
                     error: `❌ Guía ${code} no encontrada en el sistema`,
-                    ayuda: 'Revisa que estés escaneando la etiqueta de EntregaX (empieza con US-). '
-                         + 'Si la etiqueta está dañada, escribe el número a mano. Si aun así no aparece, avisa a sistemas con foto de la etiqueta.',
+                    ayuda: 'Revisa que estés escaneando la etiqueta de EntregaX (empieza con US-, AIR- o LOG-). '
+                         + 'Si la etiqueta está dañada, escribe el número completo a mano (no solo el número de caja). Si aun así no aparece, avisa a sistemas con foto de la etiqueta.',
                 });
             }
             const pkg = result.rows[0];
