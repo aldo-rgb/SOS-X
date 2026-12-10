@@ -23,12 +23,22 @@ import { Response } from 'express';
 import { pool } from './db';
 import { AuthRequest } from './authController';
 
-const EMAIL_SANKIE = 'china@entregax.com';
+const EMAIL_SANKIE = 'china@entregax.com';          // mostrador de Sankie (da de alta guías)
+const EMAIL_SANKIE_CLIENTE = 'sankie@entregax.com'; // cuenta cliente S105 (recibe el saldo a favor)
+const SERVICIO_SALDO = 'AA_DHL';                    // bolsa DHL de la billetera por servicio
 
 export const esMostradorSankie = (req: AuthRequest): boolean => {
   const email = String((req as any).user?.email || '').toLowerCase();
   const role = String((req as any).user?.role || '').toLowerCase();
   return email === EMAIL_SANKIE || role === 'super_admin';
+};
+
+// Fase 2 (admin): ver la deuda y hacer el corte. Lo ve el mostrador de Sankie
+// y los roles de administración; el corte lo restringe además el middleware
+// requireMinLevelOrModule('admin', 'admin_mx_cedis', 'sankie_deuda').
+const puedeVerDeuda = (req: AuthRequest): boolean => {
+  const role = String((req as any).user?.role || '').toLowerCase();
+  return esMostradorSankie(req) || ['admin', 'director'].includes(role);
 };
 
 const guard = (req: AuthRequest, res: Response): boolean => {
@@ -37,6 +47,21 @@ const guard = (req: AuthRequest, res: Response): boolean => {
     return false;
   }
   return true;
+};
+
+const guardVer = (req: AuthRequest, res: Response): boolean => {
+  if (!puedeVerDeuda(req)) {
+    res.status(403).json({ error: 'No tienes acceso a la deuda de Sankie.' });
+    return false;
+  }
+  return true;
+};
+
+// Resuelve el id de la cuenta cliente de Sankie (S105) por correo. No se
+// hardcodea el id para que siga funcionando si cambia en la base.
+const getSankieClienteId = async (): Promise<number | null> => {
+  const r = await pool.query(`SELECT id FROM users WHERE LOWER(email) = $1 LIMIT 1`, [EMAIL_SANKIE_CLIENTE]);
+  return r.rows[0]?.id ? Number(r.rows[0].id) : null;
 };
 
 let tablaLista = false;
@@ -60,6 +85,33 @@ const ensureTabla = async (): Promise<void> => {
       created_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       updated_at            TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )`).catch(() => {});
+  // Liga cada guía al corte que la saldó (fase 2).
+  await pool.query(`ALTER TABLE sankie_dhl_deuda ADD COLUMN IF NOT EXISTS corte_id INTEGER`).catch(() => {});
+  // Cortes: cada vez que se salda un bloque de guías y se abona a S105.
+  // La deuda vive en USD/MXN; el abono a la billetera (MXN) convierte el USD
+  // con el tipo de cambio capturado al autorizar el corte.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS sankie_dhl_cortes (
+      id                 SERIAL PRIMARY KEY,
+      num_guias          INTEGER NOT NULL,
+      total_usd          NUMERIC(12,2) NOT NULL DEFAULT 0,
+      total_mxn          NUMERIC(12,2) NOT NULL DEFAULT 0,
+      tipo_cambio        NUMERIC(12,4),
+      total_abonado_mxn  NUMERIC(12,2) NOT NULL DEFAULT 0,
+      saldo_user_id      INTEGER,
+      autorizado_por     TEXT NOT NULL,
+      nota               TEXT,
+      set_by             INTEGER,
+      created_at         TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )`).catch(() => {});
+  // Registra el módulo en el panel admin CEDIS para que se pueda conceder por
+  // persona en Permisos (super_admin siempre lo ve).
+  await pool.query(
+    `INSERT INTO admin_panel_modules (panel_key, module_key, module_name, description, icon, sort_order, is_active)
+     VALUES ('admin_mx_cedis', 'sankie_deuda', 'Gestión de deuda Sankie',
+             'Guías extra DHL de Sankie: corte y abono del saldo a favor', 'Payments', 7, TRUE)
+     ON CONFLICT (panel_key, module_key) DO NOTHING`
+  ).catch(() => {});
   tablaLista = true;
 };
 
@@ -131,15 +183,15 @@ export const crearGuiaDhlSankie = async (req: AuthRequest, res: Response): Promi
 // ============================================================================
 export const listarGuiasDhlSankie = async (req: AuthRequest, res: Response): Promise<any> => {
   try {
-    if (!guard(req, res)) return;
+    if (!guardVer(req, res)) return;
     await ensureTabla();
     const r = await pool.query(
       `SELECT id, guia_dhl, num_cajas, costo_por_caja, moneda_costo, debemos_sankie,
-              supuesto, monto_cobrar_cliente, moneda_cobro, cliente, nota, saldada,
+              supuesto, monto_cobrar_cliente, moneda_cobro, cliente, nota, saldada, corte_id,
               TO_CHAR(created_at AT TIME ZONE 'America/Monterrey', 'YYYY-MM-DD HH24:MI') AS registrado
          FROM sankie_dhl_deuda
         ORDER BY created_at DESC
-        LIMIT 200`);
+        LIMIT 500`);
     // Total de lo que le debemos a Sankie, por moneda, sin contar las saldadas.
     const tot = await pool.query(
       `SELECT moneda_costo AS moneda, COALESCE(SUM(debemos_sankie), 0)::numeric AS total, COUNT(*)::int AS guias
@@ -170,5 +222,142 @@ export const marcarSaldadaDhlSankie = async (req: AuthRequest, res: Response): P
   } catch (e: any) {
     console.error('[sankie-dhl saldada]', e?.message);
     return res.status(500).json({ error: 'No pude actualizar.' });
+  }
+};
+
+// ============================================================================
+// FASE 2 — CORTE Y ABONO (admin)
+// ============================================================================
+// El corte agrupa las guías que todavía le debemos a Sankie, las salda y abona
+// el total como SALDO A FAVOR del servicio DHL en la cuenta cliente de Sankie
+// (S105), que es la bolsa que después puede gastar en sus envíos.
+//
+// La deuda se captura en USD/MXN; la billetera por servicio es en MXN, así que
+// si hay guías en USD el corte exige un tipo de cambio y abona el equivalente
+// en MXN. Todo bajo autorización (quién autorizó, p. ej. Juan Carlos) y en una
+// sola transacción: o se salda todo y se abona, o no se toca nada.
+
+// ----------------------------------------------------------------------------
+// GET /api/sankie/dhl-deuda/cortes  — historial de cortes
+// ----------------------------------------------------------------------------
+export const listarCortesDhlSankie = async (_req: AuthRequest, res: Response): Promise<any> => {
+  try {
+    await ensureTabla();
+    const r = await pool.query(
+      `SELECT id, num_guias, total_usd, total_mxn, tipo_cambio, total_abonado_mxn,
+              autorizado_por, nota,
+              TO_CHAR(created_at AT TIME ZONE 'America/Monterrey', 'YYYY-MM-DD HH24:MI') AS fecha
+         FROM sankie_dhl_cortes
+        ORDER BY created_at DESC
+        LIMIT 200`);
+    return res.json({ success: true, cortes: r.rows });
+  } catch (e: any) {
+    console.error('[sankie-dhl cortes]', e?.message);
+    return res.status(500).json({ error: 'No pude listar los cortes.' });
+  }
+};
+
+// ----------------------------------------------------------------------------
+// POST /api/sankie/dhl-deuda/corte  — hacer corte y abonar a S105
+// Body: { ids?: number[], tipo_cambio?: number, autorizado_por, nota? }
+//   - ids: guías a incluir; si no vienen, se toman TODAS las no saldadas.
+//   - tipo_cambio: USD→MXN, obligatorio si el corte incluye guías en USD.
+// ----------------------------------------------------------------------------
+export const hacerCorteDhlSankie = async (req: AuthRequest, res: Response): Promise<any> => {
+  const client = await pool.connect();
+  try {
+    await ensureTabla();
+    const b = req.body || {};
+    const autorizadoPor = String(b.autorizado_por || '').trim();
+    if (!autorizadoPor) {
+      return res.status(400).json({ error: 'Escribe quién autorizó el corte (p. ej. Juan Carlos).' });
+    }
+    const ids = Array.isArray(b.ids) ? b.ids.map((x: any) => Number(x)).filter((n: number) => n > 0) : null;
+    const tc = b.tipo_cambio != null && Number(b.tipo_cambio) > 0 ? Math.round(Number(b.tipo_cambio) * 10000) / 10000 : null;
+    const nota = String(b.nota || '').trim() || null;
+    const quien = Number((req as any).user?.userId || (req as any).user?.id) || null;
+
+    const saldoUserId = await getSankieClienteId();
+    if (!saldoUserId) {
+      return res.status(400).json({ error: `No encontré la cuenta cliente de Sankie (${EMAIL_SANKIE_CLIENTE}).` });
+    }
+
+    await client.query('BEGIN');
+    // Candado sobre las guías elegibles para evitar doble corte en paralelo.
+    const sel = await client.query(
+      `SELECT id, moneda_costo, debemos_sankie
+         FROM sankie_dhl_deuda
+        WHERE saldada = FALSE AND debemos_sankie IS NOT NULL
+          ${ids ? 'AND id = ANY($1::int[])' : ''}
+        FOR UPDATE`,
+      ids ? [ids] : []
+    );
+    if (sel.rows.length === 0) {
+      await client.query('ROLLBACK'); return res.status(400).json({ error: 'No hay guías con saldo por cortar.' });
+    }
+
+    let totUsd = 0, totMxn = 0;
+    for (const row of sel.rows) {
+      const m = Number(row.debemos_sankie) || 0;
+      if (String(row.moneda_costo).toUpperCase() === 'USD') totUsd += m; else totMxn += m;
+    }
+    totUsd = Math.round(totUsd * 100) / 100;
+    totMxn = Math.round(totMxn * 100) / 100;
+
+    if (totUsd > 0 && !tc) {
+      await client.query('ROLLBACK'); return res.status(400).json({ error: 'El corte incluye guías en USD. Escribe el tipo de cambio USD→MXN para convertir el abono.' });
+    }
+    const usdEnMxn = totUsd > 0 && tc ? Math.round(totUsd * tc * 100) / 100 : 0;
+    const totalAbonoMxn = Math.round((totMxn + usdEnMxn) * 100) / 100;
+    if (!(totalAbonoMxn > 0)) {
+      await client.query('ROLLBACK'); return res.status(400).json({ error: 'El total a abonar es cero.' });
+    }
+
+    const corte = await client.query(
+      `INSERT INTO sankie_dhl_cortes
+         (num_guias, total_usd, total_mxn, tipo_cambio, total_abonado_mxn, saldo_user_id, autorizado_por, nota, set_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+      [sel.rows.length, totUsd, totMxn, tc, totalAbonoMxn, saldoUserId, autorizadoPor, nota, quien]
+    );
+    const corteId = Number(corte.rows[0].id);
+
+    await client.query(
+      `UPDATE sankie_dhl_deuda SET saldada = TRUE, corte_id = $2, updated_at = NOW()
+        WHERE id = ANY($1::int[])`,
+      [sel.rows.map((r: any) => Number(r.id)), corteId]
+    );
+
+    // Abona a la billetera por servicio (MXN) de S105 — mismo destino que el
+    // excedente de una orden, vía el helper compartido.
+    const { abonarBilleteraServicio } = await import('./voucherController');
+    const abonado = await abonarBilleteraServicio(client, {
+      userId: saldoUserId,
+      serviceType: SERVICIO_SALDO,
+      monto: totalAbonoMxn,
+      currency: 'MXN',
+      concepto: `Corte deuda Sankie #${corteId}: ${sel.rows.length} guía(s) DHL`
+        + (totUsd > 0 ? ` (USD ${totUsd.toFixed(2)} a TC ${tc})` : '')
+        + `. Autorizó: ${autorizadoPor}.`,
+      createdBy: quien,
+    });
+
+    await client.query('COMMIT');
+    return res.json({
+      success: true,
+      corte_id: corteId,
+      num_guias: sel.rows.length,
+      total_usd: totUsd,
+      total_mxn: totMxn,
+      tipo_cambio: tc,
+      abonado_mxn: abonado,
+      saldo_cuenta: 'S105',
+      mensaje: `Corte #${corteId} listo. Se abonaron MXN ${abonado.toFixed(2)} al saldo a favor DHL de S105.`,
+    });
+  } catch (e: any) {
+    await client.query('ROLLBACK').catch(() => {});
+    console.error('[sankie-dhl corte]', e?.message);
+    return res.status(500).json({ error: 'No pude hacer el corte.' });
+  } finally {
+    client.release();
   }
 };

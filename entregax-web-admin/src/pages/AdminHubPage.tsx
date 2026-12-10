@@ -77,6 +77,7 @@ import PaqueteExpressPage from './PaqueteExpressPage';
 import DhlRatesPage from './DhlRatesPage';
 import DhlCostingPage from './DhlCostingPage';
 import DhlImportTaxPage from './DhlImportTaxPage';
+import SankieDebtPage from './SankieDebtPage';
 import POBoxRatesPage from './POBoxRatesPage';
 import POBoxCostingPage from './POBoxCostingPage';
 import POBoxConsolidacionesPage from './POBoxConsolidacionesPage';
@@ -166,6 +167,7 @@ const MODULE_ICONS: Record<string, React.ReactElement> = {
     paquete_express: <ApiIcon />,
     dhl_rates: <SellIcon />,
     dhl_import_tax: <LocalAtmIcon />,
+    sankie_deuda: <PaymentsIcon />,
     anticipos: <WalletIcon />,
     transporte_control: <TruckIcon />,
     demora_control: <AccessTimeIcon />,
@@ -231,6 +233,7 @@ const SERVICE_MODULES: Record<string, { key: string; status: string }[]> = {
         { key: 'invoicing', status: 'active' },
         { key: 'instructions', status: 'active' },
         { key: 'carrier_options', status: 'active' },
+        { key: 'sankie_deuda', status: 'active' },
     ],
     mx_national: [
         { key: 'inventory', status: 'active' },
@@ -274,6 +277,7 @@ export default function AdminHubPage({ users = [], loading = false, onRefresh, p
     const getModuleLabel = (moduleKey: string, serviceKey?: string | null): string => {
         if (moduleKey === 'costing' && serviceKey === 'china_sea') return 'Costeo Marítimo';
         if (moduleKey === 'costing' && serviceKey === 'mx_cedis') return 'Costeo DHL';
+        if (moduleKey === 'sankie_deuda') return 'Gestión de deuda Sankie';
         return t(`panels.modules.${moduleKey}`);
     };
     
@@ -1180,6 +1184,29 @@ export default function AdminHubPage({ users = [], loading = false, onRefresh, p
                         />
                     </Box>
                     <DhlImportTaxPage />
+                </Box>
+            );
+        }
+
+        // Panel Gestión de deuda Sankie (fase 2) - solo mx_cedis
+        if (selectedModule === 'sankie_deuda' && selectedService === 'mx_cedis') {
+            return (
+                <Box>
+                    <Box sx={{ mb: 2, display: 'flex', gap: 1 }}>
+                        <Chip
+                            label={t('panels.backToAdmin')}
+                            onClick={() => { setSelectedService(null); setSelectedModule(null); }}
+                            sx={{ cursor: 'pointer' }}
+                        />
+                        <Chip
+                            label={`← ${t(`panels.services.${selectedService}.title`)}`}
+                            onClick={() => setSelectedModule(null)}
+                            sx={{ cursor: 'pointer' }}
+                            color="primary"
+                            variant="outlined"
+                        />
+                    </Box>
+                    <SankieDebtPage />
                 </Box>
             );
         }
