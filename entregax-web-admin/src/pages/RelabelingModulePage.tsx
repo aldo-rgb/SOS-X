@@ -1035,7 +1035,68 @@ export default function RelabelingModulePage({ onBack }: { onBack?: () => void }
         return { boxes, totalBoxes, showBoxBadges, isRepack };
     };
 
+    // ──────────────────────────────────────────────────────────────────────
+    // S191 (tarea 943): este cliente pidió que la etiqueta de instrucciones de
+    // sus guías AIR de China lleve SOLO la guía AIR y el peso, sin datos
+    // personales ni branding de EntregaX. Aplica ÚNICAMENTE a este casillero;
+    // cualquier otro cliente imprime la etiqueta normal, sin cambios.
+    // ──────────────────────────────────────────────────────────────────────
+    const esEtiquetaSoloAirYPeso = (): boolean => {
+        if (String(shipment?.client?.boxId || '').trim().toUpperCase() !== 'S191') return false;
+        // Solo las guías AIR de China (lo que pidió el ticket). Los demás
+        // servicios de S191 —p.ej. PO Box USA— conservan su etiqueta con
+        // dirección: sin ella la paquetería no puede entregar.
+        const st = String((shipment?.master as any)?.serviceType || '').toUpperCase();
+        if (st) return st === 'AIR_CHN_MX';
+        const pref = String(shipment?.master?.tracking || '').split('-')[0].toUpperCase();
+        return pref.startsWith('AIR') || pref.startsWith('CN');
+    };
+
+    const imprimirEtiquetaSoloAirYPeso = (rango?: { desde?: number; hasta?: number }): void => {
+        const { boxes } = cajasAImprimir(rango);
+        if (boxes.length === 0) { setError('No hay cajas para imprimir'); return; }
+        const printWindow = window.open('', '_blank', 'width=400,height=600');
+        if (!printWindow) { setError('Permite ventanas emergentes para imprimir'); return; }
+        const pages = boxes.map((box, idx) => {
+            const isLast = idx === boxes.length - 1;
+            return `
+  <div class="label-page${isLast ? '' : ' page-break'}">
+    <div class="air-tn">${String(box.tnCompact)}</div>
+    <div class="barcode-box"><svg id="barcode_${idx}"></svg></div>
+    <div class="peso"><span class="peso-lbl">PESO</span><span class="peso-val">${box.weight != null ? Number(box.weight).toFixed(1) + ' kg' : '—'}</span></div>
+  </div>`;
+        }).join('\n');
+        const html = `<!DOCTYPE html>
+<html><head><meta charset="utf-8"/><title>Etiqueta ${boxes[0].tnCompact}</title>
+<script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.5/dist/JsBarcode.all.min.js"></script>
+<style>
+  @page { size: 4in 6in; margin: 0; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: Arial, sans-serif; }
+  .label-page { padding: 0.25in; width: 4in; height: 6in; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 26px; }
+  .page-break { page-break-after: always; }
+  .air-tn { font-family: 'Courier New', monospace; font-size: 30px; font-weight: 900; color: #000; text-align: center; letter-spacing: 1px; word-break: break-all; }
+  .barcode-box { text-align: center; }
+  .peso { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+  .peso-lbl { font-size: 14px; font-weight: 700; letter-spacing: 3px; color: #000; }
+  .peso-val { font-size: 52px; font-weight: 900; color: #000; }
+</style></head><body>
+${pages}
+<script>
+  ${boxes.map((box, idx) => `JsBarcode('#barcode_${idx}', '${String(box.tnCompact).replace(/'/g, "\\'")}', {format:'CODE128',displayValue:false,height:95,width:2.4,margin:0});`).join('\n  ')}
+  window.addEventListener('load', function(){ setTimeout(function(){ window.print(); }, 400); });
+</script></body></html>`;
+        printWindow.document.write(html);
+        printWindow.document.close();
+        if (shipment?.master?.id) {
+            markLabelPrinted()
+                .then(() => { setPqtxMsg('✅ Etiqueta (solo AIR + peso) impresa — etiquetado marcado'); handleSearch({ internal: true }); })
+                .catch(() => { /* silencioso */ });
+        }
+    };
+
     const handlePrintLocalDelivery = (opts?: { autoReset?: boolean; desde?: number; hasta?: number }) => {
+        if (esEtiquetaSoloAirYPeso()) { imprimirEtiquetaSoloAirYPeso({ desde: opts?.desde, hasta: opts?.hasta }); return; }
         if (!shipment?.master.assignedAddress) return;
         const a = shipment.master.assignedAddress;
         const printWindow = window.open('', '_blank', 'width=400,height=600');
@@ -1643,6 +1704,7 @@ ${body}
     };
 
     const handlePrintCarrierDelivery = (rango?: { desde?: number; hasta?: number }) => {
+        if (esEtiquetaSoloAirYPeso()) { imprimirEtiquetaSoloAirYPeso(rango); return; }
         if (!shipment?.master.assignedAddress) return;
         const a = shipment.master.assignedAddress;
         let carrierLabel = assignedCarrier?.displayName?.toUpperCase() || 'PAQUETERÍA ASIGNADA';
