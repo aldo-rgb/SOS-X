@@ -440,8 +440,16 @@ export default function PaqueteriaHandoffScreen({ navigation, route }: any) {
       }
     } catch (e: any) {
       const msg = e.response?.data?.error || e.message || 'Error';
-      const ayuda = e.response?.data?.ayuda as string | undefined;
+      let ayuda = e.response?.data?.ayuda as string | undefined;
       const isWarn = msg.includes('⚠️');
+      // Caja sin etiqueta con guía completa (eVISA/local CDMX): el escáner solo
+      // leyó el número de caja. En vez de dejar al operador atorado, se le manda
+      // a la lista a tocar "Cargar", que carga con la guía completa que la app
+      // ya tiene. Se abre la lista sola para que sea un paso.
+      if (mode === 'cargar_unidad' && /número de caja|guía completa/i.test(msg)) {
+        ayuda = 'Abre la lista de guías (ícono de arriba a la derecha) y toca "Cargar" en la caja que corresponde. Ahí se carga con la guía completa sin escanear.';
+        setShowList(true);
+      }
       showFeedback(isWarn ? 'warn' : 'err', msg, ayuda);
       setTimeout(() => inputRef.current?.focus(), 200);
     } finally {
@@ -756,6 +764,23 @@ export default function PaqueteriaHandoffScreen({ navigation, route }: any) {
                         </Text>
                       )}
                     </View>
+                    {/* Cargar desde la lista: para cajas que salen SIN etiqueta con
+                        guía completa (eVISA/local de CDMX), el escáner solo lee el
+                        número de caja (001) y lo rechaza por ambiguo. Aquí la app ya
+                        tiene la guía completa, así que tocar "Cargar" la manda tal
+                        cual y el backend la carga con toda su validación. Solo en
+                        cargar_unidad (un escaneo); mostrador/recolección necesitan la
+                        2ª fase del courier. */}
+                    {mode === 'cargar_unidad' && !done && (
+                      <TouchableOpacity
+                        disabled={loading}
+                        onPress={() => { setShowList(false); processCode(item.tracking_number); }}
+                        style={{ backgroundColor: loading ? '#A5D6A7' : '#2E7D32', borderRadius: 8, paddingHorizontal: 12, paddingVertical: 7, flexDirection: 'row', alignItems: 'center', gap: 4 }}
+                      >
+                        <MaterialIcons name="local-shipping" size={15} color="#fff" />
+                        <Text style={{ color: '#fff', fontWeight: '700', fontSize: 12 }}>Cargar</Text>
+                      </TouchableOpacity>
+                    )}
                   </View>
                 );
               }}
