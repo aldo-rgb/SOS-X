@@ -179,6 +179,7 @@ export default function PackageDetailScreen({ navigation, route }: Props) {
   // endpoint y el módulo de etiquetado ya estaban: faltaba la puerta de este
   // lado.
   const [subiendoGuia, setSubiendoGuia] = useState(false);
+  const [deshaciendoRepack, setDeshaciendoRepack] = useState(false);
 
   /**
    * Puede subir la suya mientras el envío no haya salido y la etiqueta no sea
@@ -282,6 +283,52 @@ export default function PackageDetailScreen({ navigation, route }: Props) {
       || details?.payment_status === 'paid'
       || Number(details?.monto_pagado ?? 0) > 0;
     return saldo <= 0 && paidSignal;
+  };
+
+  // Autoservicio: el cliente puede DESHACER su propio reempaque mientras la caja
+  // siga "fresca". El backend revalida (no deja si ya salió, está pagada o en una
+  // orden/embarque); aquí solo decidimos si mostrar el botón para no ofrecerlo
+  // cuando a simple vista ya no aplica.
+  const puedeDeshacerReempaque = (): boolean => {
+    if (!isRepackPackage()) return false;
+    const st = String(details?.status || (pkg as any)?.status || '').toLowerCase();
+    const bloqueado = ['shipped', 'in_transit', 'delivered', 'out_for_delivery', 'dispatched'].includes(st);
+    return !bloqueado && !isPaid();
+  };
+
+  const deshacerMiReempaque = () => {
+    Alert.alert(
+      'Deshacer reempaque',
+      'Se desarmará esta caja y tus guías volverán a quedar por separado, cada una con su costo. ¿Continuar?',
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Sí, deshacer',
+          style: 'destructive',
+          onPress: async () => {
+            setDeshaciendoRepack(true);
+            try {
+              const r = await fetch(`${API_URL}/api/packages/my-repack/${pkg.id}/undo`, {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+                body: JSON.stringify({}),
+              });
+              const data = await r.json().catch(() => ({}));
+              if (!r.ok) throw new Error(data.error || `Error ${r.status}`);
+              Alert.alert(
+                'Listo',
+                'Deshicimos el reempaque. Tus guías volvieron a quedar por separado.',
+                [{ text: 'OK', onPress: () => navigation.goBack() }],
+              );
+            } catch (e: any) {
+              Alert.alert('No se pudo deshacer', e?.message || 'Intenta de nuevo');
+            } finally {
+              setDeshaciendoRepack(false);
+            }
+          },
+        },
+      ],
+    );
   };
 
   // Determinar si es multi-guía
@@ -1307,6 +1354,28 @@ export default function PackageDetailScreen({ navigation, route }: Props) {
             )}
           </Card.Content>
         </Card>
+
+        {/* Autoservicio: deshacer mi propio reempaque (tarea 1221) */}
+        {puedeDeshacerReempaque() && (
+          <View style={styles.guiaPropiaBox}>
+            <Text style={styles.guiaPropiaTitulo}>↩️ ¿Te equivocaste en el reempaque?</Text>
+            <Text style={styles.guiaPropiaTexto}>
+              Puedes deshacerlo mientras la caja no haya salido, no esté pagada ni en una orden.
+              Tus guías volverán a quedar por separado, cada una con su costo.
+            </Text>
+            <Button
+              mode="contained"
+              icon="undo"
+              onPress={deshacerMiReempaque}
+              loading={deshaciendoRepack}
+              disabled={deshaciendoRepack}
+              style={styles.guiaPropiaBoton}
+              buttonColor="#C0392B"
+            >
+              {deshaciendoRepack ? 'Deshaciendo…' : 'Deshacer reempaque'}
+            </Button>
+          </View>
+        )}
 
         <View style={{ height: 40 }} />
       </ScrollView>

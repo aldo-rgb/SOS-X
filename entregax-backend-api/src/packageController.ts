@@ -8030,6 +8030,30 @@ export const undoRepack = async (req: Request, res: Response): Promise<void> => 
     res.status(r.status || 500).json(r);
 };
 
+// El CLIENTE deshace SU PROPIO reempaque desde la app (autoservicio para "me
+// equivoque"). Mismas guardas de deshacerReempaqueCore (no se puede si ya salio
+// de bodega, esta pagado, en una orden o embarque); aqui ademas se exige que el
+// reempaque sea del propio cliente que llama, para que nadie toque el de otro.
+export const undoMyRepack = async (req: Request, res: Response): Promise<void> => {
+    const userId = (req as any).user?.userId ?? (req as any).user?.id ?? null;
+    const repackId = parseInt(String(req.params.id), 10);
+    if (!userId) { res.status(401).json({ error: 'No autorizado' }); return; }
+    if (!Number.isFinite(repackId)) { res.status(400).json({ error: 'Id de reempaque invalido' }); return; }
+    const own = await pool.query(
+        `SELECT user_id, tracking_internal FROM packages WHERE id = $1`, [repackId]);
+    const row = own.rows[0];
+    if (!row || !String(row.tracking_internal || '').toUpperCase().startsWith('US-REPACK-')) {
+        res.status(404).json({ error: 'No encontre ese reempaque' }); return;
+    }
+    if (Number(row.user_id) !== Number(userId)) {
+        res.status(403).json({ error: 'Ese reempaque no es tuyo' }); return;
+    }
+    const motivo = typeof req.body?.motivo === 'string' ? req.body.motivo : null;
+    const r = await deshacerReempaqueCore(repackId, userId, 'pantalla', motivo);
+    if (r.ok) { res.json(r); return; }
+    res.status(r.status || 500).json(r);
+};
+
 
 // ============================================
 // ENDPOINT: OBTENER PAQUETES LISTOS PARA SALIDA (PO BOX USA)

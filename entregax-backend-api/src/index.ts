@@ -159,6 +159,7 @@ import {
   getPackageById,
   requestRepack,
   undoRepack,
+  undoMyRepack,
   getOutboundReadyPackages,
   createOutboundConsolidation,
   getRepackInstructions,
@@ -5639,6 +5640,8 @@ app.post('/api/packages/repack', authenticateToken, validateBody(requestRepackSc
 // la caja pero no revertirla, y un cliente esperó ocho días por eso
 // (TKT-2026-2499). Mismo nivel que el resto de la operación de bodega.
 app.post('/api/packages/repack/:id/undo', authenticateToken, requireMinLevel(ROLES.COUNTER_STAFF), undoRepack);
+// Autoservicio del cliente: deshacer SU PROPIO reempaque (la propiedad se valida dentro).
+app.post('/api/packages/my-repack/:id/undo', authenticateToken, undoMyRepack);
 
 // 🔍 Rastreo de paquete por tracking
 app.get('/api/packages/track/:tracking', authenticateToken, async (req: Request, res: Response) => {
