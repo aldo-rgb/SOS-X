@@ -630,7 +630,12 @@ export default function AdvisorDashboardScreen({ navigation, route }: any) {
 
         {/* ── Modal selector de cliente (En Tránsito) ── */}
         <Modal visible={showTransitModal} transparent animationType="slide" onRequestClose={() => setShowTransitModal(false)}>
-          <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' }}>
+          {/* KeyboardAvoidingView: al abrir el teclado la hoja sube por encima,
+              para que los resultados de la búsqueda no queden escondidos detrás (tarea 1202). */}
+          <KeyboardAvoidingView
+            style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' }}
+            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          >
             <View style={{ backgroundColor: '#fff', borderTopLeftRadius: 20, borderTopRightRadius: 20, maxHeight: '80%' }}>
               {/* Handle */}
               <View style={{ alignItems: 'center', paddingTop: 10, paddingBottom: 4 }}>
@@ -669,7 +674,7 @@ export default function AdvisorDashboardScreen({ navigation, route }: any) {
                   <Text style={{ color: '#999', marginTop: 10, fontSize: 13 }}>Sin embarques en tránsito</Text>
                 </View>
               ) : (
-                <ScrollView keyboardShouldPersistTaps="handled" style={{ paddingHorizontal: 16 }} contentContainerStyle={{ paddingBottom: 24 }}>
+                <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" style={{ paddingHorizontal: 16 }} contentContainerStyle={{ paddingBottom: 24 }}>
                   {transitClients
                     .filter(c => {
                       const q = transitClientSearch.toLowerCase();
@@ -703,7 +708,7 @@ export default function AdvisorDashboardScreen({ navigation, route }: any) {
                 </ScrollView>
               )}
             </View>
-          </View>
+          </KeyboardAvoidingView>
         </Modal>
 
         {/* Xpay asesor: selector de cliente — al elegir, abre el flujo Xpay a su nombre */}
