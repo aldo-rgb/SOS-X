@@ -289,6 +289,17 @@ export const listEmitterInvoices = async (req: AuthRequest, res: Response): Prom
         if (search) {
             params.push(`%${search}%`);
             const i = params.length;
+            // MONTO FACTURADO (tarea 1173): el usuario escribe el importe con o
+            // sin $ y comas ("$2,792.40"), pero la columna lo guarda pelón
+            // (2792.40). Se normaliza la búsqueda a solo dígitos y punto para
+            // que pegue contra total/subtotal. Solo se agrega si trae dígitos.
+            const soloNum = String(search).replace(/[^0-9.]/g, '');
+            let montoCond = '';
+            if (/[0-9]/.test(soloNum)) {
+                params.push(`%${soloNum}%`);
+                const j = params.length;
+                montoCond = ` OR f.total::text ILIKE $${j} OR f.subtotal::text ILIKE $${j}`;
+            }
             // La REFERENCIA DE PAGO va en la búsqueda: es por donde Contabilidad
             // amarra una factura con su cobro. Se mostraba en la columna "Orden"
             // pero no se consultaba, así que buscar "RO-5585C7D9" contestaba
@@ -309,7 +320,7 @@ export const listEmitterInvoices = async (req: AuthRequest, res: Response): Prom
                          OR EXISTS (SELECT 1 FROM pobox_payments pp_b
                                      WHERE (pp_b.payment_reference = COALESCE(f.payment_reference, f.payment_id)
                                             OR pp_b.id::text = f.payment_id)
-                                       AND pp_b.payment_reference ILIKE $${i}))`);
+                                       AND pp_b.payment_reference ILIKE $${i}))${montoCond}`);
         }
         const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
 
