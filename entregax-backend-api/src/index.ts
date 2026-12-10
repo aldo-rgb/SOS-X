@@ -754,6 +754,11 @@ import {
   mensajeActivacionCliente,
 } from './promoActivacion';
 import {
+  lookupTdxGuia,
+  guardarSupuestoTdx,
+  listarSupuestosTdx,
+} from './sankieTdxController';
+import {
   abrirCorreccion,
   cerrarCorreccion,
   detalleCorreccion,
@@ -8192,6 +8197,12 @@ app.post('/api/admin/welcome-kit/products/upload-video', authenticateToken, requ
 app.get('/api/advisor/clients/:clientId/mensaje-activacion', authenticateToken, mensajeActivacionCliente);
 app.get('/api/admin/promo-activacion', authenticateToken, obtenerPromoActivacion);
 app.put('/api/admin/promo-activacion', authenticateToken, requireMinLevel(ROLES.DIRECTOR), guardarPromoActivacion);
+
+// 🇨🇳 Captura de supuesto de cobro de Sankie sobre guías TDX (tarea 974).
+// El acceso real lo decide el controlador (exclusivo de china@entregax.com).
+app.get('/api/sankie/tdx/:tracking', authenticateToken, lookupTdxGuia);
+app.post('/api/sankie/tdx-supuesto', authenticateToken, guardarSupuestoTdx);
+app.get('/api/sankie/tdx-supuestos', authenticateToken, listarSupuestosTdx);
 
 // ™️ Catálogo de Marcas Registradas
 // Qué marcas sí podemos manejar y de quién son. Lo captura Servicio a Cliente;

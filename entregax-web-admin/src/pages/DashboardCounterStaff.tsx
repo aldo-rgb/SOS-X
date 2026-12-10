@@ -128,6 +128,20 @@ export default function DashboardCounterStaff() {
   const [dhlReadyBoxes, setDhlReadyBoxes] = useState<Array<{ id: number; tracking: string; box_id: string | null; client_name: string | null; weight: number }>>([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [userName, setUserName] = useState('');
+  const [userEmail, setUserEmail] = useState('');
+
+  // Captura de supuesto de cobro de Sankie sobre guías TDX (tarea 974).
+  // Exclusivo del mostrador de Sankie (china@entregax.com); el backend también
+  // lo valida, esto solo decide si se muestra el acceso.
+  const [sankieOpen, setSankieOpen] = useState(false);
+  const [sankieTracking, setSankieTracking] = useState('');
+  const [sankieGuia, setSankieGuia] = useState<any>(null);
+  const [sankieSupuesto, setSankieSupuesto] = useState<number | null>(null);
+  const [sankieMonto, setSankieMonto] = useState('');
+  const [sankieMoneda, setSankieMoneda] = useState('USD');
+  const [sankieNotas, setSankieNotas] = useState('');
+  const [sankieBusy, setSankieBusy] = useState(false);
+  const [sankieRecientes, setSankieRecientes] = useState<any[]>([]);
   
   // Estados para las acciones rápidas
   const [activeView, setActiveView] = useState<string | null>(null);
@@ -175,13 +189,16 @@ export default function DashboardCounterStaff() {
     if (user) {
       const parsed = JSON.parse(user);
       setUserName(parsed.name?.split(' ')[0] || 'Usuario');
+      if (parsed.email) setUserEmail(String(parsed.email).toLowerCase());
       if (parsed.branch_id != null) setBranchId(Number(parsed.branch_id));
     }
-    // Confirmar sucursal desde el perfil (por si no está en localStorage).
+    // Confirmar sucursal y correo desde el perfil (por si no está en localStorage).
     api.get('/auth/profile')
       .then(r => {
         const bid = r.data?.user?.branch_id ?? r.data?.branch_id;
         if (bid != null) setBranchId(Number(bid));
+        const em = r.data?.user?.email ?? r.data?.email;
+        if (em) setUserEmail(String(em).toLowerCase());
       })
       .catch(() => {});
   }, []);
@@ -245,7 +262,12 @@ export default function DashboardCounterStaff() {
     }
   };
 
+  // Exclusivo del mostrador de Sankie (tarea 974): registrar con qué supuesto de
+  // cobro llega cada guía TDX (TDI Express).
+  const esSankie = userEmail === 'china@entregax.com';
+
   const quickActions = [
+    ...(esSankie ? [{ icon: <PaymentsIcon sx={{ fontSize: 48 }} />, title: 'Supuesto de cobro (China)', color: '#C0392B', action: 'supuesto_sankie' }] : []),
     // Etiquetado y Escáner son trabajo de bodega: una cuenta de TCG no los tiene.
     ...(soloTcg ? [] : [{ icon: <PrintIcon sx={{ fontSize: 48 }} />, title: t('counterDash.actions.labeling'), color: '#F05A28', action: 'relabeling' }]),
     // Escáner Multi-Sucursal: oculto para Bodega China (no aplica a su operación).
@@ -269,9 +291,66 @@ export default function DashboardCounterStaff() {
     }] : []),
   ];
 
+  // --- Captura de supuesto de cobro de Sankie (tarea 974) ---
+  const cargarSankieRecientes = () => {
+    api.get('/sankie/tdx-supuestos').then(r => setSankieRecientes(r.data?.capturas || [])).catch(() => {});
+  };
+  const buscarGuiaSankie = async () => {
+    const tt = sankieTracking.trim();
+    if (!tt) return;
+    setSankieBusy(true);
+    setSankieGuia(null);
+    try {
+      const r = await api.get(`/sankie/tdx/${encodeURIComponent(tt)}`);
+      if (r.data?.found) {
+        setSankieGuia(r.data.guia);
+        const sa = r.data.supuesto_actual;
+        if (sa) {
+          setSankieSupuesto(Number(sa.supuesto));
+          setSankieMonto(sa.monto_cobrar ? String(sa.monto_cobrar) : '');
+          setSankieMoneda(sa.moneda || 'USD');
+          setSankieNotas(sa.notas || '');
+        } else {
+          setSankieSupuesto(null); setSankieMonto(''); setSankieNotas('');
+        }
+      } else {
+        showNotification(r.data?.nota || 'No encontré esa guía TDX.', 'warning');
+      }
+    } catch (e: any) {
+      showNotification(e?.response?.data?.error || 'Error al buscar la guía.', 'error');
+    } finally {
+      setSankieBusy(false);
+    }
+  };
+  const guardarSupuestoSankie = async () => {
+    if (!sankieGuia || !sankieSupuesto) { showNotification('Busca una guía y elige un supuesto.', 'warning'); return; }
+    if (sankieSupuesto === 3 && !(Number(sankieMonto) > 0)) { showNotification('El supuesto 3 necesita el monto total a cobrar.', 'warning'); return; }
+    setSankieBusy(true);
+    try {
+      const r = await api.post('/sankie/tdx-supuesto', {
+        tracking: sankieGuia.tracking_internal,
+        supuesto: sankieSupuesto,
+        monto_cobrar: sankieSupuesto === 3 ? Number(sankieMonto) : undefined,
+        moneda: sankieMoneda,
+        notas: sankieNotas,
+      });
+      showNotification(r.data?.mensaje || 'Supuesto guardado.', 'success');
+      cargarSankieRecientes();
+      setSankieGuia(null); setSankieTracking(''); setSankieSupuesto(null); setSankieMonto(''); setSankieNotas('');
+    } catch (e: any) {
+      showNotification(e?.response?.data?.error || 'No se pudo guardar.', 'error');
+    } finally {
+      setSankieBusy(false);
+    }
+  };
+
   // Handler para acciones rápidas
   const handleQuickAction = (action: string) => {
     switch (action) {
+      case 'supuesto_sankie':
+        setSankieOpen(true);
+        cargarSankieRecientes();
+        break;
       case 'relabeling':
         setActiveView('relabeling');
         break;
@@ -1151,6 +1230,97 @@ export default function DashboardCounterStaff() {
               Volver a Editar
             </Button>
           )}
+        </DialogActions>
+      </Dialog>
+
+      {/* Supuesto de cobro de Sankie sobre guías TDX (tarea 974) */}
+      <Dialog open={sankieOpen} onClose={() => setSankieOpen(false)} maxWidth="sm" fullWidth>
+        <DialogTitle sx={{ fontWeight: 800 }}>
+          🇨🇳 Supuesto de cobro — guías TDX (China)
+        </DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+            Registra con qué supuesto llega la guía. No genera cobros aquí: solo deja la instrucción para que la operación procese según el caso.
+          </Typography>
+          <Box sx={{ display: 'flex', gap: 1, mb: 1.5 }}>
+            <TextField
+              fullWidth size="small" label="Guía TDX (TDX-…)"
+              value={sankieTracking}
+              onChange={e => setSankieTracking(e.target.value)}
+              onKeyDown={e => { if (e.key === 'Enter') buscarGuiaSankie(); }}
+            />
+            <Button variant="contained" onClick={buscarGuiaSankie} disabled={sankieBusy}
+              sx={{ bgcolor: '#C0392B', '&:hover': { bgcolor: '#922B21' }, whiteSpace: 'nowrap' }}>
+              Buscar
+            </Button>
+          </Box>
+
+          {sankieGuia && (
+            <Box sx={{ border: '1px solid #e0e0e0', borderRadius: 2, p: 1.5, mb: 1.5 }}>
+              <Typography fontWeight={800}>{sankieGuia.tracking_internal}</Typography>
+              <Typography variant="body2" color="text.secondary">
+                {sankieGuia.cliente || 'Cliente'} · {sankieGuia.cliente_box_id || sankieGuia.box_id || '—'} · {sankieGuia.total_boxes || 1} caja(s) · {sankieGuia.weight ? `${sankieGuia.weight} kg` : '—'}
+              </Typography>
+              <Chip size="small" label={sankieGuia.status} sx={{ mt: 0.5 }} />
+
+              <Typography variant="subtitle2" sx={{ fontWeight: 700, mt: 1.5, mb: 0.5 }}>Supuesto de cobro</Typography>
+              {[
+                { n: 1, txt: 'Todo pagado en China (no se cobra)' },
+                { n: 2, txt: 'Flete pagado; cobrar solo liberación / impuestos / envío nacional' },
+                { n: 3, txt: 'Cobrar todo (monto cerrado que ya incluye todo)' },
+              ].map(op => (
+                <Button key={op.n} fullWidth
+                  variant={sankieSupuesto === op.n ? 'contained' : 'outlined'}
+                  onClick={() => setSankieSupuesto(op.n)}
+                  sx={{ justifyContent: 'flex-start', textTransform: 'none', mb: 0.75,
+                        ...(sankieSupuesto === op.n ? { bgcolor: '#C0392B', '&:hover': { bgcolor: '#922B21' } } : { borderColor: '#C0392B', color: '#C0392B' }) }}>
+                  <b style={{ marginRight: 8 }}>{op.n}</b> {op.txt}
+                </Button>
+              ))}
+
+              {sankieSupuesto === 3 && (
+                <Box sx={{ display: 'flex', gap: 1, mt: 0.5, mb: 0.5 }}>
+                  <TextField size="small" type="number" label="Monto total a cobrar"
+                    value={sankieMonto} onChange={e => setSankieMonto(e.target.value)} sx={{ flex: 1 }} />
+                  {['USD', 'MXN'].map(m => (
+                    <Button key={m} variant={sankieMoneda === m ? 'contained' : 'outlined'}
+                      onClick={() => setSankieMoneda(m)}
+                      sx={{ minWidth: 64, ...(sankieMoneda === m ? { bgcolor: '#C0392B', '&:hover': { bgcolor: '#922B21' } } : { borderColor: '#C0392B', color: '#C0392B' }) }}>
+                      {m}
+                    </Button>
+                  ))}
+                </Box>
+              )}
+
+              <TextField fullWidth size="small" label="Notas (opcional)" sx={{ mt: 1 }}
+                value={sankieNotas} onChange={e => setSankieNotas(e.target.value)} />
+            </Box>
+          )}
+
+          {sankieRecientes.length > 0 && (
+            <>
+              <Divider sx={{ my: 1 }} />
+              <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 0.5 }}>Últimas capturas</Typography>
+              <List dense>
+                {sankieRecientes.slice(0, 10).map((c, i) => (
+                  <ListItem key={i} disableGutters>
+                    <ListItemText
+                      primary={`${c.tracking_internal} — Supuesto ${c.supuesto}${c.supuesto === 3 && c.monto_cobrar ? ` (${c.moneda} ${Number(c.monto_cobrar).toFixed(2)})` : ''}`}
+                      secondary={`${c.cliente || c.box_id || ''} · ${c.actualizado || ''}`}
+                    />
+                  </ListItem>
+                ))}
+              </List>
+            </>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setSankieOpen(false)}>Cerrar</Button>
+          <Button variant="contained" onClick={guardarSupuestoSankie}
+            disabled={sankieBusy || !sankieGuia || !sankieSupuesto}
+            sx={{ bgcolor: '#C0392B', '&:hover': { bgcolor: '#922B21' } }}>
+            Guardar supuesto
+          </Button>
         </DialogActions>
       </Dialog>
 
