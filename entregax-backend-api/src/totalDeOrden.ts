@@ -95,7 +95,21 @@ export async function totalCanonicoDeOrden(
                    NULLIF(p.pobox_venta_usd, 0) * COALESCE(NULLIF(p.registered_exchange_rate, 0), NULLIF($2::numeric, 0), 1),
                    0)
           END)::numeric AS base,
-         COALESCE(p.national_shipping_cost, 0)::numeric AS flete,
+         -- Flete nacional de la guia. En multipieza el flete es UN valor de la
+         -- GUIA COMPLETA, escrito IDENTICO en el master y en cada caja hija (no
+         -- es una porcion por caja): hay que leerlo UNA vez, nunca sumar las
+         -- hijas. El master a veces queda en 0 porque la columna no se sello al
+         -- asignar (el valor si quedo en las hijas), asi que cuando el master
+         -- esta en 0 se cae al valor REPRESENTATIVO de sus hijas —MAX, no SUM—.
+         -- Sumar las hijas duplicaba el flete: US-8616703555 (2 cajas x $800 por
+         -- guia) cobraba $1,600 cuando el flete real de la entrega es $800
+         -- (tarea 1218, mismo origen que 1209/1211/1217).
+         COALESCE(
+           NULLIF(p.national_shipping_cost, 0),
+           (SELECT MAX(COALESCE(c.national_shipping_cost, 0))
+              FROM packages c WHERE c.master_id = p.id),
+           0
+         )::numeric AS flete,
          COALESCE(p.gex_total_cost, 0)::numeric AS gex
        FROM packages p WHERE p.id = ANY($1::int[])
      )
@@ -139,6 +153,71 @@ export async function totalCanonicoDeOrden(
     guias: numGuias,
     total: redondear(base + ajustes + flete + gex),
   };
+}
+
+/**
+ * Sella en el MASTER multipieza el flete nacional de la guia completa, para que
+ * las vistas que leen la columna directo (escaner, Cajito) y la cuenta canonica
+ * coincidan.
+ *
+ * En multipieza el flete es UN valor de la guia completa, escrito identico en
+ * master y cajas hijas. Si al asignar la paqueteria el valor quedo en las hijas
+ * pero el master se quedo en 0, cada vista mostraba un total distinto: el escaner
+ * y la orden perdian el flete (leen el master), Cajito y la app lo contaban
+ * distinto. Aqui se copia al master el valor REPRESENTATIVO de sus hijas (MAX, no
+ * SUM: no es una porcion por caja) y se recalcula su total con la MISMA cuenta
+ * canonica. Solo guias sin pagar (tarea 1218).
+ *
+ * @returns cuantos masters se sellaron.
+ */
+export async function sellarFleteMasterMultipieza(db: Db, packageIds: number[]): Promise<number> {
+  const ids = (packageIds || []).map((n) => Number(n)).filter((n) => Number.isFinite(n) && n > 0);
+  if (ids.length === 0) return 0;
+  let sellados = 0;
+  try {
+    const r = await db.query(
+      `SELECT p.id,
+              COALESCE(p.monto_pagado, 0)::numeric AS pagado,
+              COALESCE(NULLIF(p.registered_exchange_rate, 0), 0)::numeric AS tc,
+              (SELECT MAX(COALESCE(c.national_shipping_cost, 0))
+                 FROM packages c WHERE c.master_id = p.id)::numeric AS flete_hijas
+         FROM packages p
+        WHERE p.id = ANY($1::int[])
+          AND COALESCE(p.national_shipping_cost, 0) = 0
+          AND COALESCE(p.client_paid, false) = false
+          AND COALESCE(p.payment_status::text, '') <> 'paid'
+          AND EXISTS (SELECT 1 FROM packages c WHERE c.master_id = p.id)`,
+      [ids],
+    );
+    for (const m of r.rows) {
+      const flete = Number(m.flete_hijas) || 0;
+      if (flete <= 0) continue;
+      // Primero el flete, luego el total con la cuenta canonica (que ya lo ve).
+      await db.query(
+        `UPDATE packages SET national_shipping_cost = $2, updated_at = NOW()
+          WHERE id = $1 AND COALESCE(national_shipping_cost, 0) = 0
+            AND COALESCE(client_paid, false) = false
+            AND COALESCE(payment_status::text, '') <> 'paid'`,
+        [m.id, flete],
+      );
+      const canon = await totalCanonicoDeOrden(db, [Number(m.id)], null, Number(m.tc) || 0);
+      if (canon && canon.total > 0) {
+        const pagado = Number(m.pagado) || 0;
+        const saldo = Math.max(0, Math.round((canon.total - pagado) * 100) / 100);
+        await db.query(
+          `UPDATE packages SET assigned_cost_mxn = $2, saldo_pendiente = $3,
+                  client_paid = ($3 <= 0.01), updated_at = NOW()
+            WHERE id = $1`,
+          [m.id, canon.total, saldo],
+        );
+        console.log(`🚚 [flete master] guia ${m.id}: flete $${flete} (repr. de hijas), total $${canon.total}, saldo $${saldo}`);
+      }
+      sellados++;
+    }
+  } catch (e: any) {
+    console.warn('[flete master] no pude sellar el flete del master multipieza:', e?.message);
+  }
+  return sellados;
 }
 
 /** Estados en los que una orden todavia se puede corregir: nadie la ha pagado. */

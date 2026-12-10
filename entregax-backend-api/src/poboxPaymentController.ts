@@ -1357,8 +1357,13 @@ export const createPoboxCashPayment = async (req: AuthRequest, res: Response): P
         try {
             const idsCanon = filteredPackageIds.map(Number).filter(Boolean);
             if (serviceTypeForConfig === 'POBOX_USA' && idsCanon.length > 0) {
-                const { totalCanonicoDeOrden } = await import('./totalDeOrden');
+                const { totalCanonicoDeOrden, sellarFleteMasterMultipieza } = await import('./totalDeOrden');
                 const { getUsdToMxnRate } = await import('./customerServiceController');
+                // 🚚 Master multipieza: sellar en el master el flete que ya vive en
+                // sus hijas antes de cotizar, para que el escaner y Cajito (que leen
+                // la columna del master) coincidan con el total de la orden. Tarea
+                // 1218: el flete es de la guia completa, no una porcion por caja.
+                await sellarFleteMasterMultipieza(pool, idsCanon);
                 const canon = await totalCanonicoDeOrden(pool, idsCanon, null, await getUsdToMxnRate());
                 if (canon && canon.total > 0 && canon.total - Number(finalTotalAmount) >= 0.01) {
                     console.warn(

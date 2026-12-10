@@ -720,8 +720,15 @@ export const createAdvisorPaymentOrder = async (req: Request, res: Response): Pr
     // mano.
     if (allPackageIds.length > 0 && dhlIds.length === 0) {
       try {
-        const { totalCanonicoDeOrden, sellarFleteLocalDeLaOrden } = await import('./totalDeOrden');
+        const { totalCanonicoDeOrden, sellarFleteLocalDeLaOrden, sellarFleteMasterMultipieza } = await import('./totalDeOrden');
         const { getUsdToMxnRate } = await import('./customerServiceController');
+        // 🚚 Master multipieza: sellar primero en el master el flete que ya vive
+        // en sus hijas (lee de la DB, sin depender de la API de PQTX). Si el
+        // master quedo en 0 porque la columna no se sello al asignar, aqui se
+        // copia el valor de la guia completa y se recalcula su total. Va ANTES de
+        // la re-cotizacion PQTX de abajo: asi el caso comun se arregla sin red ni
+        // API (tarea 1218).
+        await sellarFleteMasterMultipieza(pool, allPackageIds);
         // 🚚 La entrega local se decide con las cajas de ESTA cotizacion.
         //
         // "$99 por caja, gratis desde 3" es un umbral de la ENTREGA, y la
