@@ -3903,6 +3903,8 @@ app.get('/api/dashboard/client', authenticateToken, async (req: AuthRequest, res
         national_carrier,
         national_shipping_cost,
         national_tracking,
+        national_label_source,
+        national_label_url,
         is_collect,
         collect_carrier,
         ${hasPqtxShipmentsTable ? `(
