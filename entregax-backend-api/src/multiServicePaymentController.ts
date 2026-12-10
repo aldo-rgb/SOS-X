@@ -907,9 +907,28 @@ export const createPayPalPayment = async (req: AuthRequest, res: Response): Prom
     }
 
     if (!total || total <= 0) {
-      return res.status(400).json({ 
-        success: false, 
-        error: 'El monto del pago debe ser mayor a 0' 
+      return res.status(400).json({
+        success: false,
+        error: 'El monto del pago debe ser mayor a 0'
+      });
+    }
+
+    // Tope de PayPal por transaccion. En esta cuenta PayPal rechaza los montos
+    // grandes con un 422 cripti­co ("...semantically incorrect, or failed business
+    // validation"), que el cliente veia sin saber que hacer (TKT-2026-4198,
+    // orden de $44,154 MXN). Historicamente ninguna orden PayPal por arriba de
+    // ~$16,800 MXN se ha podido crear. En vez de dejar pasar el error de PayPal,
+    // avisamos claro y lo mandamos a otro metodo. Configurable por si PayPal lo
+    // cambia (PAYPAL_MAX_AMOUNT_MXN).
+    const PAYPAL_MAX_MXN = Number(process.env.PAYPAL_MAX_AMOUNT_MXN || 20000);
+    if (Number(total) > PAYPAL_MAX_MXN) {
+      return res.status(422).json({
+        success: false,
+        error: 'PayPal no admite pagos de este monto',
+        message: `PayPal no puede procesar pagos mayores a $${PAYPAL_MAX_MXN.toLocaleString('es-MX')} MXN. `
+          + `Tu total es $${Number(total).toLocaleString('es-MX', { minimumFractionDigits: 2 })} MXN: `
+          + `págalo por transferencia u otro método, o divídelo en pagos más pequeños.`,
+        paypalMaxMxn: PAYPAL_MAX_MXN,
       });
     }
 

@@ -463,6 +463,23 @@ export const createPoboxPaypalPayment = async (req: Request, res: Response): Pro
             }
         } catch (e: any) { console.warn('[orden-pago PayPal] no se pudo revisar el total pobox:', e?.message); }
 
+        // Tope de PayPal por transaccion (mismo caso que multiServicePayment):
+        // PayPal rechaza los montos grandes con un 422 cripti­co en esta cuenta
+        // (ninguna orden > ~$16,800 MXN se ha podido crear). Avisamos claro en
+        // vez de dejar que falle el create. Configurable con PAYPAL_MAX_AMOUNT_MXN.
+        {
+            const PAYPAL_MAX_MXN = Number(process.env.PAYPAL_MAX_AMOUNT_MXN || 20000);
+            if (Number(totalAmount) > PAYPAL_MAX_MXN) {
+                return res.status(422).json({
+                    error: 'PayPal no admite pagos de este monto',
+                    message: `PayPal no puede procesar pagos mayores a $${PAYPAL_MAX_MXN.toLocaleString('es-MX')} MXN. `
+                        + `Tu total es $${Number(totalAmount).toLocaleString('es-MX', { minimumFractionDigits: 2 })} MXN: `
+                        + `págalo por transferencia u otro método, o divídelo en pagos más pequeños.`,
+                    paypalMaxMxn: PAYPAL_MAX_MXN,
+                });
+            }
+        }
+
         // Crear registro de pago en base de datos
         const paymentRef = generatePaymentReference('PP');
 
