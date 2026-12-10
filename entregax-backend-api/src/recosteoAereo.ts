@@ -234,7 +234,7 @@ export async function calcularRecosteo(
             u.full_name AS cliente
        FROM packages p
        LEFT JOIN users u ON u.id = p.user_id
-      WHERE p.tracking_internal = ANY($1::text[]) OR p.child_no = ANY($1::text[])
+      WHERE p.tracking_internal ILIKE ANY($1::text[]) OR p.child_no ILIKE ANY($1::text[])
       ORDER BY COALESCE(p.child_no, p.tracking_internal)`,
     [limpios],
   );
@@ -531,7 +531,7 @@ async function trackingsDelLote(lote: string): Promise<string[]> {
   const r = await pool.query(
     `SELECT COALESCE(child_no, tracking_internal) AS t
        FROM packages
-      WHERE tracking_internal LIKE $1 || '-%' OR child_no LIKE $1 || '-%'
+      WHERE tracking_internal ILIKE $1 || '-%' OR child_no ILIKE $1 || '-%'
       ORDER BY 1`,
     [base],
   );
