@@ -653,6 +653,12 @@ export const TOOLS: ToolDef[] = [
       const variantes = [t];
       const limpio = t.replace(/\s+/g, '');
       if (limpio !== t) variantes.push(limpio);
+      // Un PRO/tracking de transportista se escribe a veces con guiones o
+      // puntos (XPO "527-509172") y en el sistema vive pelado ("527509172").
+      // Se agrega la variante sin separadores para que empate igual
+      // (CJD-2026-0055, tarea 1220).
+      const sinSep = limpio.replace(/[-.]/g, '');
+      if (sinSep && sinSep !== limpio) variantes.push(sinSep);
       // Ninguna guía real mide menos de 6: la interna más corta tiene 11, y lo
       // que hay abajo de 6 es basura de captura —child_no "1", "2"; tracking de
       // prueba "S875"—. Sin este corte, buscar "1" devolvía cinco paquetes de
@@ -1317,6 +1323,62 @@ export const TOOLS: ToolDef[] = [
         params
       );
       return { groups: r.rows };
+    }
+  },
+
+  // -------------------- RECEPCIONES POR TRANSPORTISTA --------------------
+  // Cajito sabía buscar un paquete por su número exacto (lookup_package), pero
+  // no "¿existe alguna recepción de XPO el 4 de diciembre?": una pregunta por
+  // TRANSPORTISTA de origen + fecha, sin un tracking concreto. Sin esto se
+  // quedaba sin con qué contestar (CJD-2026-0055, tarea 1220). El transportista
+  // con que llegó la caja a Hidalgo TX vive en packages.origin_carrier y su
+  // guía/PRO en tracking_provider.
+  {
+    name: 'recepciones_por_transportista',
+    requiredCapability: 'cajito.read.packages',
+    readOnly: true,
+    description: 'Busca recepciones PO Box USA (Hidalgo TX) por el TRANSPORTISTA de origen con que llegaron (XPO, UPS, FEDEX, ESTAFETA, etc.), opcionalmente en una fecha o rango. Cada recepción trae su guía interna US-…, el PRO/tracking del transportista, el cliente, el estado y la fecha. Úsala cuando pregunten si existe una recepción de cierto transportista, "¿alguna recepción XPO del 4 de diciembre?", o cuántas llegaron por X transportista. NO busca por un PRO exacto: para eso usa lookup_package con ese número.',
+    parameters: {
+      type: 'object',
+      properties: {
+        transportista: { type: 'string', description: 'Transportista de origen: XPO, UPS, FEDEX, ESTAFETA, AMAZON, etc.' },
+        fecha: { type: 'string', description: 'Fecha exacta de recepción en Hidalgo TX (YYYY-MM-DD). Opcional.' },
+        desde: { type: 'string', description: 'Inicio de un rango de fechas (YYYY-MM-DD). Opcional.' },
+        hasta: { type: 'string', description: 'Fin de un rango de fechas (YYYY-MM-DD). Opcional.' }
+      },
+      required: ['transportista']
+    },
+    handler: async ({ transportista, fecha, desde, hasta }) => {
+      const carr = String(transportista || '').trim();
+      if (!carr) return { error: 'transportista vacío' };
+      // La fecha que manda es cuando se recibió en bodega; si no hay, la de creación.
+      const colFecha = `COALESCE(p.received_at, p.created_at)`;
+      const params: any[] = [`%${carr}%`];
+      const wh: string[] = [`p.origin_carrier ILIKE $1`];
+      if (fecha) { params.push(fecha); wh.push(`(${colFecha} AT TIME ZONE 'America/Monterrey')::date = $${params.length}`); }
+      if (desde) { params.push(desde); wh.push(`(${colFecha} AT TIME ZONE 'America/Monterrey')::date >= $${params.length}`); }
+      if (hasta) { params.push(hasta); wh.push(`(${colFecha} AT TIME ZONE 'America/Monterrey')::date <= $${params.length}`); }
+      const r = await pool.query(
+        `SELECT p.tracking_internal AS guia, p.tracking_provider AS pro, p.origin_carrier AS transportista,
+                p.status, p.box_id,
+                TO_CHAR((COALESCE(p.received_at, p.created_at) AT TIME ZONE 'America/Monterrey'), 'YYYY-MM-DD') AS fecha,
+                u.full_name AS cliente
+           FROM packages p
+           LEFT JOIN users u ON u.id = p.user_id
+          WHERE ${wh.join(' AND ')}
+          ORDER BY COALESCE(p.received_at, p.created_at) DESC
+          LIMIT 100`,
+        params
+      );
+      return {
+        transportista: carr,
+        filtro_fecha: fecha || (desde || hasta ? `${desde || '…'} a ${hasta || '…'}` : null),
+        total: r.rows.length,
+        recepciones: r.rows,
+        nota: r.rows.length === 0
+          ? `No hay recepciones de "${carr}"${fecha ? ' el ' + fecha : ''} en el sistema. Puede que aún no se haya capturado en bodega, o que llegara por otro transportista.`
+          : null,
+      };
     }
   },
 
