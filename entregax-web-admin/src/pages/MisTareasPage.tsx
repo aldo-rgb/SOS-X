@@ -708,6 +708,9 @@ export default function MisTareasPage() {
   const renderMatrixCard = (t: Task) => {
     const done = t.status === 'completed';
     const mia = Number(t.assignee_id) === MY_ID && !done;
+    // Lo que TE TOCA A TI: misma regla que el contador del cuadrante. Se pinta
+    // en ambar para separarlo de las que solo esperan confirmacion de otro.
+    const pend = esPendienteDeMi(t) && !done;
     const boardLabel = t.board_key === 'personales'
       ? ((t.participants_count || 0) > 1 ? 'Asignadas' : 'Personal')
       : t.board_name;
@@ -722,12 +725,18 @@ export default function MisTareasPage() {
       <Box key={t.id} onClick={() => setDetailId(t.id)}
         draggable
         onDragStart={e => { e.dataTransfer.setData('text/plain', String(t.id)); e.dataTransfer.effectAllowed = 'move'; }}
-        sx={{ bgcolor: mia ? '#F5F8FF' : '#fff', borderRadius: 1, px: 0.75, py: 0.5, cursor: 'grab', border: '1px solid #E8DFD3',
-          borderLeft: t.overdue ? '3px solid #C0392B' : (mia ? '3px solid #1D4ED8' : '1px solid #E8DFD3'),
-          '&:hover': { boxShadow: 1 }, '&:active': { cursor: 'grabbing' }, opacity: done ? 0.6 : 1 }}>
+        sx={{ bgcolor: pend ? '#FFF4DF' : (mia ? '#F5F8FF' : '#fff'), borderRadius: 1, px: 0.75, py: 0.5, cursor: 'grab',
+          border: pend ? '1px solid #F0C070' : '1px solid #E8DFD3',
+          borderLeft: t.overdue ? '3px solid #C0392B' : (pend ? '4px solid #E08600' : (mia ? '3px solid #1D4ED8' : '1px solid #E8DFD3')),
+          boxShadow: pend ? '0 0 0 2px rgba(224,134,0,0.22)' : 'none',
+          '&:hover': { boxShadow: pend ? '0 0 0 2px rgba(224,134,0,0.38)' : 1 }, '&:active': { cursor: 'grabbing' }, opacity: done ? 0.6 : 1 }}>
         {/* Franja azul + etiqueta: de un vistazo se separa lo que respondes tú
             de lo que solo estás siguiendo. */}
-        {mia && (
+        {pend ? (
+          <Typography sx={{ fontSize: 8.5, fontWeight: 900, color: '#B35A00', letterSpacing: '.3px', mb: 0.15 }}>
+            ⏳ TE TOCA A TI
+          </Typography>
+        ) : mia && (
           <Typography sx={{ fontSize: 8.5, fontWeight: 900, color: '#1D4ED8', letterSpacing: '.3px', mb: 0.15 }}>
             👤 TU RESPONSABILIDAD
           </Typography>
