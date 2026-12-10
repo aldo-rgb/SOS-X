@@ -337,18 +337,29 @@ export async function fleteLocalDeLaOrden(db: Db, packageIds: number[]): Promise
       [ids],
     );
 
-    // Las cajas se cuentan POR PAQUETERIA: una orden puede mezclarlas.
+    // ⚠️ `por_caja` viene del JOIN con carrier_service_options y es NULL cuando la
+    // paqueteria NO tiene precio fijo configurado (price_per_package IS NOT NULL en
+    // el JOIN). Paquete Express es DINAMICO (price_label 'API', price_per_package
+    // NULL): no hace match y `por_caja` sale NULL. Hay que SALTAR esas guias, NO
+    // tratarlas como $0: `Number(null)` es 0 y `0 >= 0` las dejaba pasar con
+    // importe 0, y `sellarFleteLocalDeLaOrden` les sellaba national_shipping_cost=0,
+    // BORRANDO el flete PQTX que ya se habia sellado en la misma creacion de la
+    // orden. Ese wipe es la raiz por la que 1211/1218 "no se resolvian": el flete se
+    // escribia y se borraba en el mismo request (tarea 1219). Un $0 EXPLICITO
+    // (carrier gratis con price_per_package=0) si se procesa: por eso se distingue
+    // NULL de 0.
     const cajasPorCarrier = new Map<string, number>();
     for (const f of r.rows) {
-      if (!(Number(f.por_caja) >= 0) || !f.carrier) continue;
+      if (f.por_caja == null || !(Number(f.por_caja) >= 0) || !f.carrier) continue;
       cajasPorCarrier.set(f.carrier, (cajasPorCarrier.get(f.carrier) || 0) + (Number(f.cajas) || 1));
     }
 
     const porGuia = new Map<number, number>();
     let total = 0;
     for (const f of r.rows) {
+      if (f.por_caja == null || !f.carrier) continue;
       const porCaja = Number(f.por_caja);
-      if (!(porCaja >= 0) || !f.carrier) continue;
+      if (!(porCaja >= 0)) continue;
       const gratisDesde = Number(f.gratis_desde) || 0;
       const cajasDeLaOrden = cajasPorCarrier.get(f.carrier) || 0;
       const gratis = gratisDesde > 0 && cajasDeLaOrden >= gratisDesde;
