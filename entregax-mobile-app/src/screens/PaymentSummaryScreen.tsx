@@ -1051,10 +1051,10 @@ export default function PaymentSummaryScreen({ route, navigation }: PaymentSumma
                         )}
                         {extra !== 0 && (
                           <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 2 }}>
-                            <Text style={{ fontSize: 11, color: '#C2410C' }}>
-                              ➕ Cargos extra{extraDesc ? ` · ${extraDesc}` : ''}
+                            <Text style={{ fontSize: 11, color: extra < 0 ? '#15803D' : '#C2410C' }}>
+                              {extra < 0 ? '🏷️ Descuento' : '➕ Cargos extra'}{extraDesc ? ` · ${extraDesc}` : ''}
                             </Text>
-                            <Text style={{ fontSize: 11, color: '#C2410C', fontWeight: '600' }}>${extra.toFixed(2)}</Text>
+                            <Text style={{ fontSize: 11, color: extra < 0 ? '#15803D' : '#C2410C', fontWeight: '600' }}>{extra < 0 ? '-' : ''}${Math.abs(extra).toFixed(2)}</Text>
                           </View>
                         )}
                       </View>

@@ -2561,7 +2561,7 @@ export default function DashboardClient() {
         // manda abiertos, se cae al neto.
         + (bd.cargos_extra != null || bd.descuento != null
             ? fmtBrk('➕ Cargos Extra', Number(bd.cargos_extra) || 0, '#C2410C') + fmtBrk('🏷️ Descuento aplicado', Number(bd.descuento) || 0, '#2E7D32')
-            : fmtBrk('➕ Cargos Extra', extraVal, '#C2410C'));
+            : fmtBrk(extraVal < 0 ? '🏷️ Descuento' : '➕ Cargos Extra', extraVal, extraVal < 0 ? '#2E7D32' : '#C2410C'));
     // El navegador toma el <title> como nombre por defecto al "Guardar como
     // PDF". Sin él salía "about:blank.pdf" y el cliente tenía que renombrarlo a
     // mano para poder mandarlo o rastrearlo (tarea 293).
@@ -13198,8 +13198,8 @@ export default function DashboardClient() {
                                   )}
                                   {extraChargesMXN !== 0 && (
                                     <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                      <Typography variant="caption" color="text.secondary">➕ Cargos extra{extraChargesDesc ? ` (${extraChargesDesc})` : ''}:</Typography>
-                                      <Typography variant="caption" fontWeight="bold">
+                                      <Typography variant="caption" color="text.secondary">{extraChargesMXN < 0 ? '🏷️ Descuento' : '➕ Cargos extra'}{extraChargesDesc ? ` (${extraChargesDesc})` : ''}:</Typography>
+                                      <Typography variant="caption" fontWeight="bold" sx={{ color: extraChargesMXN < 0 ? '#2E7D32' : undefined }}>
                                         ${extraChargesMXN.toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} MXN
                                       </Typography>
                                     </Box>
@@ -15454,16 +15454,20 @@ export default function DashboardClient() {
                   )}
                   {Number.isFinite(Number(pkg.extra_charges_total)) && Number(pkg.extra_charges_total) !== 0 && (() => {
                     const conceptos = (pkg.extra_charges || []).map((c: any) => c.concepto).filter(Boolean).join(', ');
+                    // Un total negativo es un DESCUENTO, no un cargo extra: se
+                    // etiqueta y colorea distinto para que el cliente no lo lea
+                    // como un cobro de más (tarea 1222).
+                    const esDescuento = Number(pkg.extra_charges_total) < 0;
                     // Si alguno viene en USD, mostrar la conversión (USD × TC = MXN).
                     const usdItems = (pkg.extra_charges || []).filter((c: any) => String(c.moneda || 'MXN').toUpperCase() === 'USD');
                     const totalUsd = usdItems.reduce((s: number, c: any) => s + (Number(c.monto) || 0) * (c.tipo === 'descuento' ? -1 : 1), 0);
                     const tcUsed = Number(usdItems[0]?.tc) || 0;
                     const showConversion = totalUsd !== 0 && tcUsed > 0;
                     return (
-                      <Box sx={{ mt: 0.5, bgcolor: '#fff3e0', borderRadius: 1, px: 1, py: 0.5 }}>
+                      <Box sx={{ mt: 0.5, bgcolor: esDescuento ? '#E8F5E9' : '#fff3e0', borderRadius: 1, px: 1, py: 0.5 }}>
                         <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                          <Typography variant="caption">➕ Cargos extra{conceptos ? ` (${conceptos})` : ''}</Typography>
-                          <Typography variant="caption" fontWeight="bold" sx={{ color: '#C2410C' }}>
+                          <Typography variant="caption">{esDescuento ? '🏷️ Descuento' : '➕ Cargos extra'}{conceptos ? ` (${conceptos})` : ''}</Typography>
+                          <Typography variant="caption" fontWeight="bold" sx={{ color: esDescuento ? '#2E7D32' : '#C2410C' }}>
                             {formatCurrency(Number(pkg.extra_charges_total))}
                           </Typography>
                         </Box>

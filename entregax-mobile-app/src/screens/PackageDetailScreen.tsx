@@ -1272,15 +1272,21 @@ export default function PackageDetailScreen({ navigation, route }: Props) {
               </>
             )}
 
-            {/* Cargos extra (cargo_extra suma, descuento resta) */}
-            {Number(details.extra_charges_total) !== 0 && (
-              <View style={styles.costRow}>
-                <Text style={styles.costLabel}>
-                  {`➕ Cargos extra${details.extra_charges_desc ? ` (${details.extra_charges_desc})` : ''}`}
-                </Text>
-                <Text style={styles.costValue}>{`$${Number(details.extra_charges_total).toFixed(2)} MXN`}</Text>
-              </View>
-            )}
+            {/* Cargos extra (cargo_extra suma, descuento resta). Un total
+                negativo es un DESCUENTO: se etiqueta y colorea distinto para
+                que el cliente no lo lea como cobro de más (tarea 1222). */}
+            {Number(details.extra_charges_total) !== 0 && (() => {
+              const ex = Number(details.extra_charges_total);
+              const esDesc = ex < 0;
+              return (
+                <View style={styles.costRow}>
+                  <Text style={styles.costLabel}>
+                    {`${esDesc ? '🏷️ Descuento' : '➕ Cargos extra'}${details.extra_charges_desc ? ` (${details.extra_charges_desc})` : ''}`}
+                  </Text>
+                  <Text style={[styles.costValue, esDesc ? { color: '#15803D' } : null]}>{`${esDesc ? '-' : ''}$${Math.abs(ex).toFixed(2)} MXN`}</Text>
+                </View>
+              );
+            })()}
 
             {/* Saldo Pendiente / Total a Pagar */}
             {(() => {
