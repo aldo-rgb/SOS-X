@@ -1978,9 +1978,11 @@ export const getVoucherBankCandidates = async (req: AuthRequest, res: Response) 
     const v = vRes.rows[0];
     const monto = Number(v.declared_amount) || 0;
 
-    // La ventana arranca 60 días antes de que subieran el comprobante: los
-    // clientes depositan y suben el papel semanas después. Hacia adelante casi
-    // no pasa, así que basta con unos días.
+    // La ventana arranca 120 días antes de que subieran el comprobante: los
+    // clientes depositan y suben el papel semanas —a veces meses— después.
+    // Con 60 días un depósito de ~2 meses quedaba justo en el borde y a veces
+    // no aparecía (tarea 1214). Hacia adelante casi no pasa, así que basta con
+    // unos días.
     const params: any[] = [monto, v.created_at, v.box_id];
     let filtroTexto = '';
     if (q) {
@@ -1993,7 +1995,7 @@ export const getVoucherBankCandidates = async (req: AuthRequest, res: Response) 
       `SELECT be.id, be.fecha, be.concepto, be.referencia, be.abono, be.banco
          FROM bank_statement_entries be
         WHERE be.abono > 0
-          AND be.fecha BETWEEN ($2::timestamp - INTERVAL '60 days')::date
+          AND be.fecha BETWEEN ($2::timestamp - INTERVAL '120 days')::date
                            AND ($2::timestamp + INTERVAL '7 days')::date
           AND (
                 ABS(be.abono - $1::numeric) < 0.01
