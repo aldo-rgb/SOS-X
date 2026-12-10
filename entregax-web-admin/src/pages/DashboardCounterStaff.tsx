@@ -130,18 +130,22 @@ export default function DashboardCounterStaff() {
   const [userName, setUserName] = useState('');
   const [userEmail, setUserEmail] = useState('');
 
-  // Captura de supuesto de cobro de Sankie sobre guías TDX (tarea 974).
-  // Exclusivo del mostrador de Sankie (china@entregax.com); el backend también
-  // lo valida, esto solo decide si se muestra el acceso.
+  // Guías extra DHL de Sankie: registro de lo que le debemos (tarea 974).
+  // Captura LIBRE + los 3 supuestos. Exclusivo del mostrador de Sankie
+  // (china@entregax.com); el backend también lo valida.
   const [sankieOpen, setSankieOpen] = useState(false);
-  const [sankieTracking, setSankieTracking] = useState('');
-  const [sankieGuia, setSankieGuia] = useState<any>(null);
-  const [sankieSupuesto, setSankieSupuesto] = useState<number | null>(null);
-  const [sankieMonto, setSankieMonto] = useState('');
-  const [sankieMoneda, setSankieMoneda] = useState('USD');
-  const [sankieNotas, setSankieNotas] = useState('');
+  const [sdGuia, setSdGuia] = useState('');
+  const [sdCajas, setSdCajas] = useState('');
+  const [sdCostoCaja, setSdCostoCaja] = useState('');
+  const [sdMonedaCosto, setSdMonedaCosto] = useState('USD');
+  const [sdSupuesto, setSdSupuesto] = useState<number | null>(null);
+  const [sdMontoCobrar, setSdMontoCobrar] = useState('');
+  const [sdMonedaCobro, setSdMonedaCobro] = useState('USD');
+  const [sdCliente, setSdCliente] = useState('');
+  const [sdNota, setSdNota] = useState('');
   const [sankieBusy, setSankieBusy] = useState(false);
   const [sankieRecientes, setSankieRecientes] = useState<any[]>([]);
+  const [sankieTotales, setSankieTotales] = useState<any[]>([]);
   
   // Estados para las acciones rápidas
   const [activeView, setActiveView] = useState<string | null>(null);
@@ -267,7 +271,7 @@ export default function DashboardCounterStaff() {
   const esSankie = userEmail === 'china@entregax.com';
 
   const quickActions = [
-    ...(esSankie ? [{ icon: <PaymentsIcon sx={{ fontSize: 48 }} />, title: 'Supuesto de cobro (China)', color: '#C0392B', action: 'supuesto_sankie' }] : []),
+    ...(esSankie ? [{ icon: <PaymentsIcon sx={{ fontSize: 48 }} />, title: 'Guías extra DHL (deuda Sankie)', color: '#C0392B', action: 'supuesto_sankie' }] : []),
     // Etiquetado y Escáner son trabajo de bodega: una cuenta de TCG no los tiene.
     ...(soloTcg ? [] : [{ icon: <PrintIcon sx={{ fontSize: 48 }} />, title: t('counterDash.actions.labeling'), color: '#F05A28', action: 'relabeling' }]),
     // Escáner Multi-Sucursal: oculto para Bodega China (no aplica a su operación).
@@ -291,54 +295,35 @@ export default function DashboardCounterStaff() {
     }] : []),
   ];
 
-  // --- Captura de supuesto de cobro de Sankie (tarea 974) ---
+  // --- Guías extra DHL de Sankie: lo que le debemos (tarea 974) ---
   const cargarSankieRecientes = () => {
-    api.get('/sankie/tdx-supuestos').then(r => setSankieRecientes(r.data?.capturas || [])).catch(() => {});
+    api.get('/sankie/dhl-deuda').then(r => {
+      setSankieRecientes(r.data?.guias || []);
+      setSankieTotales(r.data?.totales || []);
+    }).catch(() => {});
   };
-  const buscarGuiaSankie = async () => {
-    const tt = sankieTracking.trim();
-    if (!tt) return;
-    setSankieBusy(true);
-    setSankieGuia(null);
-    try {
-      const r = await api.get(`/sankie/tdx/${encodeURIComponent(tt)}`);
-      if (r.data?.found) {
-        setSankieGuia(r.data.guia);
-        const sa = r.data.supuesto_actual;
-        if (sa) {
-          setSankieSupuesto(Number(sa.supuesto));
-          setSankieMonto(sa.monto_cobrar ? String(sa.monto_cobrar) : '');
-          setSankieMoneda(sa.moneda || 'USD');
-          setSankieNotas(sa.notas || '');
-        } else {
-          setSankieSupuesto(null); setSankieMonto(''); setSankieNotas('');
-        }
-      } else {
-        showNotification(r.data?.nota || 'No encontré esa guía TDX.', 'warning');
-      }
-    } catch (e: any) {
-      showNotification(e?.response?.data?.error || 'Error al buscar la guía.', 'error');
-    } finally {
-      setSankieBusy(false);
-    }
-  };
-  const guardarSupuestoSankie = async () => {
-    if (!sankieGuia || !sankieSupuesto) { showNotification('Busca una guía y elige un supuesto.', 'warning'); return; }
-    if (sankieSupuesto === 3 && !(Number(sankieMonto) > 0)) { showNotification('El supuesto 3 necesita el monto total a cobrar.', 'warning'); return; }
+  const guardarGuiaSankie = async () => {
+    if (!sdGuia.trim()) { showNotification('Escribe el número de guía DHL.', 'warning'); return; }
+    if (!sdSupuesto) { showNotification('Elige un supuesto (1, 2 o 3).', 'warning'); return; }
+    if (sdSupuesto === 3 && !(Number(sdMontoCobrar) > 0)) { showNotification('El supuesto 3 necesita el monto a cobrar al cliente.', 'warning'); return; }
     setSankieBusy(true);
     try {
-      const r = await api.post('/sankie/tdx-supuesto', {
-        tracking: sankieGuia.tracking_internal,
-        supuesto: sankieSupuesto,
-        monto_cobrar: sankieSupuesto === 3 ? Number(sankieMonto) : undefined,
-        moneda: sankieMoneda,
-        notas: sankieNotas,
+      const r = await api.post('/sankie/dhl-deuda', {
+        guia_dhl: sdGuia.trim(),
+        num_cajas: sdCajas ? Number(sdCajas) : undefined,
+        costo_por_caja: sdCostoCaja ? Number(sdCostoCaja) : undefined,
+        moneda_costo: sdMonedaCosto,
+        supuesto: sdSupuesto,
+        monto_cobrar_cliente: sdSupuesto === 3 ? Number(sdMontoCobrar) : undefined,
+        moneda_cobro: sdMonedaCobro,
+        cliente: sdCliente,
+        nota: sdNota,
       });
-      showNotification(r.data?.mensaje || 'Supuesto guardado.', 'success');
+      showNotification(r.data?.mensaje || 'Guía registrada.', 'success');
       cargarSankieRecientes();
-      setSankieGuia(null); setSankieTracking(''); setSankieSupuesto(null); setSankieMonto(''); setSankieNotas('');
+      setSdGuia(''); setSdCajas(''); setSdCostoCaja(''); setSdSupuesto(null); setSdMontoCobrar(''); setSdCliente(''); setSdNota('');
     } catch (e: any) {
-      showNotification(e?.response?.data?.error || 'No se pudo guardar.', 'error');
+      showNotification(e?.response?.data?.error || 'No se pudo registrar.', 'error');
     } finally {
       setSankieBusy(false);
     }
@@ -1233,80 +1218,85 @@ export default function DashboardCounterStaff() {
         </DialogActions>
       </Dialog>
 
-      {/* Supuesto de cobro de Sankie sobre guías TDX (tarea 974) */}
+      {/* Guías extra DHL de Sankie: registro de lo que le debemos (tarea 974) */}
       <Dialog open={sankieOpen} onClose={() => setSankieOpen(false)} maxWidth="sm" fullWidth>
         <DialogTitle sx={{ fontWeight: 800 }}>
-          🇨🇳 Supuesto de cobro — guías TDX (China)
+          🇨🇳 Guías extra DHL — lo que le debemos a Sankie
         </DialogTitle>
         <DialogContent>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-            Registra con qué supuesto llega la guía. No genera cobros aquí: solo deja la instrucción para que la operación procese según el caso.
+            Captura cada guía extra que mandó Sankie por DHL. Solo sirve para llevar la cuenta de lo que le debemos; no cobra al cliente.
           </Typography>
-          <Box sx={{ display: 'flex', gap: 1, mb: 1.5 }}>
-            <TextField
-              fullWidth size="small" label="Guía TDX (TDX-…)"
-              value={sankieTracking}
-              onChange={e => setSankieTracking(e.target.value)}
-              onKeyDown={e => { if (e.key === 'Enter') buscarGuiaSankie(); }}
-            />
-            <Button variant="contained" onClick={buscarGuiaSankie} disabled={sankieBusy}
-              sx={{ bgcolor: '#C0392B', '&:hover': { bgcolor: '#922B21' }, whiteSpace: 'nowrap' }}>
-              Buscar
-            </Button>
-          </Box>
 
-          {sankieGuia && (
-            <Box sx={{ border: '1px solid #e0e0e0', borderRadius: 2, p: 1.5, mb: 1.5 }}>
-              <Typography fontWeight={800}>{sankieGuia.tracking_internal}</Typography>
-              <Typography variant="body2" color="text.secondary">
-                {sankieGuia.cliente || 'Cliente'} · {sankieGuia.cliente_box_id || sankieGuia.box_id || '—'} · {sankieGuia.total_boxes || 1} caja(s) · {sankieGuia.weight ? `${sankieGuia.weight} kg` : '—'}
-              </Typography>
-              <Chip size="small" label={sankieGuia.status} sx={{ mt: 0.5 }} />
-
-              <Typography variant="subtitle2" sx={{ fontWeight: 700, mt: 1.5, mb: 0.5 }}>Supuesto de cobro</Typography>
-              {[
-                { n: 1, txt: 'Todo pagado en China (no se cobra)' },
-                { n: 2, txt: 'Flete pagado; cobrar solo liberación / impuestos / envío nacional' },
-                { n: 3, txt: 'Cobrar todo (monto cerrado que ya incluye todo)' },
-              ].map(op => (
-                <Button key={op.n} fullWidth
-                  variant={sankieSupuesto === op.n ? 'contained' : 'outlined'}
-                  onClick={() => setSankieSupuesto(op.n)}
-                  sx={{ justifyContent: 'flex-start', textTransform: 'none', mb: 0.75,
-                        ...(sankieSupuesto === op.n ? { bgcolor: '#C0392B', '&:hover': { bgcolor: '#922B21' } } : { borderColor: '#C0392B', color: '#C0392B' }) }}>
-                  <b style={{ marginRight: 8 }}>{op.n}</b> {op.txt}
-                </Button>
+          {/* Total de lo que le debemos */}
+          {sankieTotales.length > 0 && (
+            <Box sx={{ bgcolor: '#FDECEA', border: '1px solid #F5B7B1', borderRadius: 2, p: 1.25, mb: 1.5 }}>
+              <Typography variant="caption" sx={{ fontWeight: 700, color: '#922B21' }}>LE DEBEMOS A SANKIE (sin saldar)</Typography>
+              {sankieTotales.map((t, i) => (
+                <Typography key={i} sx={{ fontWeight: 900, color: '#C0392B', fontSize: 20 }}>
+                  {t.moneda} {Number(t.total).toLocaleString('es-MX', { minimumFractionDigits: 2 })}
+                  <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1 }}>({t.guias} guías)</Typography>
+                </Typography>
               ))}
-
-              {sankieSupuesto === 3 && (
-                <Box sx={{ display: 'flex', gap: 1, mt: 0.5, mb: 0.5 }}>
-                  <TextField size="small" type="number" label="Monto total a cobrar"
-                    value={sankieMonto} onChange={e => setSankieMonto(e.target.value)} sx={{ flex: 1 }} />
-                  {['USD', 'MXN'].map(m => (
-                    <Button key={m} variant={sankieMoneda === m ? 'contained' : 'outlined'}
-                      onClick={() => setSankieMoneda(m)}
-                      sx={{ minWidth: 64, ...(sankieMoneda === m ? { bgcolor: '#C0392B', '&:hover': { bgcolor: '#922B21' } } : { borderColor: '#C0392B', color: '#C0392B' }) }}>
-                      {m}
-                    </Button>
-                  ))}
-                </Box>
-              )}
-
-              <TextField fullWidth size="small" label="Notas (opcional)" sx={{ mt: 1 }}
-                value={sankieNotas} onChange={e => setSankieNotas(e.target.value)} />
             </Box>
           )}
 
+          <Box sx={{ display: 'flex', gap: 1, mb: 1 }}>
+            <TextField fullWidth size="small" label="Guía DHL" value={sdGuia} onChange={e => setSdGuia(e.target.value)} />
+            <TextField size="small" type="number" label="Cajas" value={sdCajas} onChange={e => setSdCajas(e.target.value)} sx={{ width: 90 }} />
+          </Box>
+
+          <Box sx={{ display: 'flex', gap: 1, mb: 1, alignItems: 'center' }}>
+            <TextField size="small" type="number" label="Costo por caja (lo que le debemos)" value={sdCostoCaja} onChange={e => setSdCostoCaja(e.target.value)} sx={{ flex: 1 }} />
+            {['USD', 'MXN'].map(m => (
+              <Button key={m} size="small" variant={sdMonedaCosto === m ? 'contained' : 'outlined'} onClick={() => setSdMonedaCosto(m)}
+                sx={{ minWidth: 56, ...(sdMonedaCosto === m ? { bgcolor: '#C0392B', '&:hover': { bgcolor: '#922B21' } } : { borderColor: '#C0392B', color: '#C0392B' }) }}>{m}</Button>
+            ))}
+          </Box>
+          {Number(sdCostoCaja) > 0 && Number(sdCajas) > 0 && (
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>
+              Le debemos: {sdMonedaCosto} {(Number(sdCostoCaja) * Number(sdCajas)).toLocaleString('es-MX', { minimumFractionDigits: 2 })}
+            </Typography>
+          )}
+
+          <Typography variant="subtitle2" sx={{ fontWeight: 700, mt: 0.5, mb: 0.5 }}>Supuesto de cobro</Typography>
+          {[
+            { n: 1, txt: 'Todo pagado en China (no se cobra)' },
+            { n: 2, txt: 'Flete pagado; cobrar solo liberación / impuestos / envío nacional' },
+            { n: 3, txt: 'Cobrar todo (monto cerrado que ya incluye todo)' },
+          ].map(op => (
+            <Button key={op.n} fullWidth variant={sdSupuesto === op.n ? 'contained' : 'outlined'} onClick={() => setSdSupuesto(op.n)}
+              sx={{ justifyContent: 'flex-start', textTransform: 'none', mb: 0.75,
+                    ...(sdSupuesto === op.n ? { bgcolor: '#C0392B', '&:hover': { bgcolor: '#922B21' } } : { borderColor: '#C0392B', color: '#C0392B' }) }}>
+              <b style={{ marginRight: 8 }}>{op.n}</b> {op.txt}
+            </Button>
+          ))}
+
+          {sdSupuesto === 3 && (
+            <Box sx={{ display: 'flex', gap: 1, mt: 0.5, mb: 0.5, alignItems: 'center' }}>
+              <TextField size="small" type="number" label="Monto a cobrar al cliente" value={sdMontoCobrar} onChange={e => setSdMontoCobrar(e.target.value)} sx={{ flex: 1 }} />
+              {['USD', 'MXN'].map(m => (
+                <Button key={m} size="small" variant={sdMonedaCobro === m ? 'contained' : 'outlined'} onClick={() => setSdMonedaCobro(m)}
+                  sx={{ minWidth: 56, ...(sdMonedaCobro === m ? { bgcolor: '#C0392B', '&:hover': { bgcolor: '#922B21' } } : { borderColor: '#C0392B', color: '#C0392B' }) }}>{m}</Button>
+              ))}
+            </Box>
+          )}
+
+          <Box sx={{ display: 'flex', gap: 1, mt: 1 }}>
+            <TextField size="small" label="Cliente / casillero (opcional)" value={sdCliente} onChange={e => setSdCliente(e.target.value)} sx={{ flex: 1 }} />
+            <TextField size="small" label="Nota / DN (opcional)" value={sdNota} onChange={e => setSdNota(e.target.value)} sx={{ flex: 1 }} />
+          </Box>
+
           {sankieRecientes.length > 0 && (
             <>
-              <Divider sx={{ my: 1 }} />
-              <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 0.5 }}>Últimas capturas</Typography>
+              <Divider sx={{ my: 1.5 }} />
+              <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 0.5 }}>Guías registradas</Typography>
               <List dense>
-                {sankieRecientes.slice(0, 10).map((c, i) => (
-                  <ListItem key={i} disableGutters>
+                {sankieRecientes.slice(0, 15).map((c) => (
+                  <ListItem key={c.id} disableGutters>
                     <ListItemText
-                      primary={`${c.tracking_internal} — Supuesto ${c.supuesto}${c.supuesto === 3 && c.monto_cobrar ? ` (${c.moneda} ${Number(c.monto_cobrar).toFixed(2)})` : ''}`}
-                      secondary={`${c.cliente || c.box_id || ''} · ${c.actualizado || ''}`}
+                      primary={`${c.guia_dhl} — Supuesto ${c.supuesto}${c.debemos_sankie ? ` · debemos ${c.moneda_costo} ${Number(c.debemos_sankie).toFixed(2)}` : ''}${c.saldada ? ' (saldada)' : ''}`}
+                      secondary={`${c.num_cajas ? c.num_cajas + ' caja(s) · ' : ''}${c.cliente || ''}${c.cliente ? ' · ' : ''}${c.registrado || ''}`}
                     />
                   </ListItem>
                 ))}
@@ -1316,10 +1306,9 @@ export default function DashboardCounterStaff() {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setSankieOpen(false)}>Cerrar</Button>
-          <Button variant="contained" onClick={guardarSupuestoSankie}
-            disabled={sankieBusy || !sankieGuia || !sankieSupuesto}
+          <Button variant="contained" onClick={guardarGuiaSankie} disabled={sankieBusy || !sdGuia.trim() || !sdSupuesto}
             sx={{ bgcolor: '#C0392B', '&:hover': { bgcolor: '#922B21' } }}>
-            Guardar supuesto
+            Registrar guía
           </Button>
         </DialogActions>
       </Dialog>

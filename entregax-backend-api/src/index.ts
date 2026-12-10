@@ -754,10 +754,10 @@ import {
   mensajeActivacionCliente,
 } from './promoActivacion';
 import {
-  lookupTdxGuia,
-  guardarSupuestoTdx,
-  listarSupuestosTdx,
-} from './sankieTdxController';
+  crearGuiaDhlSankie,
+  listarGuiasDhlSankie,
+  marcarSaldadaDhlSankie,
+} from './sankieDhlController';
 import {
   abrirCorreccion,
   cerrarCorreccion,
@@ -8198,11 +8198,12 @@ app.get('/api/advisor/clients/:clientId/mensaje-activacion', authenticateToken, 
 app.get('/api/admin/promo-activacion', authenticateToken, obtenerPromoActivacion);
 app.put('/api/admin/promo-activacion', authenticateToken, requireMinLevel(ROLES.DIRECTOR), guardarPromoActivacion);
 
-// 🇨🇳 Captura de supuesto de cobro de Sankie sobre guías TDX (tarea 974).
-// El acceso real lo decide el controlador (exclusivo de china@entregax.com).
-app.get('/api/sankie/tdx/:tracking', authenticateToken, lookupTdxGuia);
-app.post('/api/sankie/tdx-supuesto', authenticateToken, guardarSupuestoTdx);
-app.get('/api/sankie/tdx-supuestos', authenticateToken, listarSupuestosTdx);
+// 🇨🇳 Guías extra DHL de Sankie: registro de lo que le debemos (tarea 974).
+// Captura libre con los 3 supuestos del borrador. El acceso real lo decide el
+// controlador (exclusivo de china@entregax.com).
+app.post('/api/sankie/dhl-deuda', authenticateToken, crearGuiaDhlSankie);
+app.get('/api/sankie/dhl-deuda', authenticateToken, listarGuiasDhlSankie);
+app.patch('/api/sankie/dhl-deuda/:id/saldada', authenticateToken, marcarSaldadaDhlSankie);
 
 // ™️ Catálogo de Marcas Registradas
 // Qué marcas sí podemos manejar y de quién son. Lo captura Servicio a Cliente;
