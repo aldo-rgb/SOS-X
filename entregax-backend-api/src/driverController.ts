@@ -749,7 +749,17 @@ export const scanPackageToLoad = async (req: Request, res: Response): Promise<an
 
         // 1.b RECHAZAR MASTER: el master es lógico, no es una caja física.
         // El chofer debe escanear cada hija (caja real).
-        const isMaster = pkg.is_master === true || (Number(pkg.children_count) > 0 && !pkg.master_id);
+        //
+        // EXCEPCIÓN REPACK (US-REPACK-*): un reempaque SÍ es UNA sola caja física
+        // —sus "hijas" son las guías consolidadas DENTRO de esa caja, que no tienen
+        // etiqueta propia ni sufijo -0001—. Rechazarlo como master mandaba al chofer
+        // a escanear sufijos que no existen ("US-REPACK-8043-0001"), que caían en
+        // "código no encontrado" y dejaban el repack sin poder cargarse (tarea 1216,
+        // TKT-2026-4191). El repack ya se muestra como master en la lista de
+        // pendientes (NOT_MASTER_WITH_CHILDREN_SQL), así que la carga debe aceptarlo
+        // igual. Se carga el master y sus hijas lo siguen (paso 5.b).
+        const esRepack = /^US-REPACK-/i.test(String(pkg.tracking_number || ''));
+        const isMaster = !esRepack && (pkg.is_master === true || (Number(pkg.children_count) > 0 && !pkg.master_id));
         if (isMaster) {
             const cc = Number(pkg.children_count) || 0;
             return res.status(400).json({
@@ -954,6 +964,21 @@ export const scanPackageToLoad = async (req: Request, res: Response): Promise<an
                 );
             } catch (propErr) {
                 console.warn('No se pudo propagar out_for_delivery al master:', propErr);
+            }
+        }
+
+        // 5.c REPACK: es UNA caja física (el master) con N guías consolidadas
+        // dentro. Al cargar el master, sus hijas van en ruta también, para que el
+        // cliente las vea "En Ruta" y la entrega del repack las cubra (tarea 1216).
+        if (esRepack) {
+            try {
+                await pool.query(
+                    `UPDATE packages SET ${statusColumn} = '${outForDeliveryStatus}', updated_at = NOW()
+                      WHERE master_id = $1 AND COALESCE(${statusColumn}::text, '') NOT IN ('delivered', 'sent', 'shipped')`,
+                    [pkg.id]
+                );
+            } catch (propErr) {
+                console.warn('No se pudo propagar out_for_delivery a las hijas del repack:', propErr);
             }
         }
 
