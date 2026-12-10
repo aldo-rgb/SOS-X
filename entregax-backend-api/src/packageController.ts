@@ -58,11 +58,20 @@ export async function fleteDePqtxDeLaGuia(
                     COALESCE(p.pkg_length, 30) AS l,
                     COALESCE(p.width_cm, p.pkg_width, 30) AS w,
                     COALESCE(p.height_cm, p.pkg_height, 30) AS h,
+                    (p.pkg_length IS NULL
+                     AND p.width_cm IS NULL AND p.pkg_width IS NULL
+                     AND p.height_cm IS NULL AND p.pkg_height IS NULL) AS sin_dims,
                     (SELECT zip_code FROM addresses WHERE id = $2) AS zip
                FROM packages p WHERE p.id = $1`,
             [packageId, addressId],
         )).rows[0] || {};
         if (!d.zip) return PISO_POR_CAJA * n;
+        // Sin dimensiones reales NO cotizamos: el default 30x30x30 mete un peso
+        // volumetrico fantasma (~5.4 kg) que, en zonas lejanas, inflaba la tarifa
+        // a miles de pesos para una caja de 1 kg (tarea 1222: guias en $3,501
+        // cuando debian ser $400). El piso es lo que el negocio honra para una
+        // caja sin medir; cuando se capturen las dimensiones reales, se recotiza.
+        if (d.sin_dims) return PISO_POR_CAJA * n;
         const { quotePqtxClientPrice } = await import('./paqueteExpressController');
         const q = await quotePqtxClientPrice({
             destZipCode: String(d.zip),
