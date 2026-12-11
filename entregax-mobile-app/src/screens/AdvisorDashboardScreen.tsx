@@ -674,7 +674,11 @@ export default function AdvisorDashboardScreen({ navigation, route }: any) {
                   <Text style={{ color: '#999', marginTop: 10, fontSize: 13 }}>Sin embarques en tránsito</Text>
                 </View>
               ) : (
-                <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" style={{ paddingHorizontal: 16 }} contentContainerStyle={{ paddingBottom: 24 }}>
+                <ScrollView keyboardShouldPersistTaps="always" style={{ paddingHorizontal: 16 }} contentContainerStyle={{ paddingBottom: 24 }}>
+                  {/* keyboardShouldPersistTaps="always" + sin keyboardDismissMode:
+                      tocar un resultado con el teclado ABIERTO lo selecciona y abre
+                      en UN solo paso. Antes el on-drag interpretaba el tap como
+                      arrastre y solo cerraba el teclado (quedaba en 2 pasos, 1202). */}
                   {transitClients
                     .filter(c => {
                       const q = transitClientSearch.toLowerCase();
