@@ -249,6 +249,80 @@ export default function PaymentOrdersHistoryPage() {
     }
   }, [token]);
 
+  // Generar el PDF de la orden BAJO DEMANDA para cualquier orden (tarea 1241).
+  // El PDF "oficial" (cotizacion-<ref>.pdf) solo existe si el asesor lo compartio
+  // al crear la orden; muchas ordenes no lo tienen y nadie (ni CS) podia bajarlo.
+  // Aqui se arma una ventana imprimible con los datos de la orden (mismo detalle
+  // que ya consulta esta pantalla) para que se pueda guardar/imprimir como PDF.
+  const generarPdfOrden = useCallback(async (r: OrderRow) => {
+    const fuente = FUENTE_DETALLE[r.source];
+    if (!fuente) { setError('Esta orden no tiene PDF generable desde aquí.'); return; }
+    const ref = String(r.reference || r.folio || '');
+    const win = window.open('', '_blank', 'width=800,height=900');
+    if (!win) { setError('Permite ventanas emergentes para generar el PDF.'); return; }
+    win.document.write('<!doctype html><meta charset="utf-8"><body style="font-family:Arial,sans-serif;padding:40px;color:#333">Generando PDF…</body>');
+    try {
+      const res = await fetch(`${API_URL}/api/advisor/payment-orders/${r.id}/detail?source=${fuente}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) throw new Error(String(res.status));
+      const json = await res.json();
+      const order = json.order || {};
+      const items: any[] = Array.isArray(json.items) ? json.items : [];
+      const fmt = (n: any) => '$' + Number(n || 0).toLocaleString('es-MX', { minimumFractionDigits: 2 });
+      const esc = (s: any) => String(s ?? '').replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c] as string));
+      const hoy = new Date().toLocaleDateString('es-MX', { day: 'numeric', month: 'long', year: 'numeric' });
+      const banco = order.bank_name || order.banco || '';
+      const clabe = order.bank_clabe || order.clabe || '';
+      const benef = order.beneficiario || '';
+      const filas = items.filter((it) => it.venta_mxn != null).map((it) => {
+        const hijas = Array.isArray(it.children) && it.children.length
+          ? `<div style="font-size:10px;color:#777">${it.children.map((c: any) => esc(c.tracking)).join(' · ')}</div>` : '';
+        return `<tr>
+          <td style="padding:6px 8px;border-bottom:1px solid #eee">${esc(it.tracking)}${hijas}</td>
+          <td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:center">${it.weight ? Number(it.weight).toFixed(1) + ' kg' : '—'}</td>
+          <td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:center">${it.total_boxes || 1}</td>
+          <td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:right">${fmt(it.venta_mxn)}</td>
+        </tr>`;
+      }).join('');
+      const html = `<!doctype html><html><head><meta charset="utf-8"><title>Orden ${esc(ref)}</title>
+<style>@page{size:A4;margin:28px 36px}*{box-sizing:border-box}body{font-family:Arial,sans-serif;color:#222;font-size:12px}
+.h{display:flex;justify-content:space-between;align-items:center;border-bottom:3px solid #FF6B00;padding-bottom:10px;margin-bottom:16px}
+.logo{font-size:22px;font-weight:900;color:#FF6B00}.logo span{color:#111}.title{background:#FF6B00;color:#fff;padding:8px 14px;border-radius:6px;margin-bottom:14px}
+.title h1{font-size:15px;margin:0}.grid{display:grid;grid-template-columns:1fr 1fr;gap:4px 18px;margin-bottom:14px}
+.lbl{color:#666}.v{font-weight:600}table{width:100%;border-collapse:collapse;margin-top:6px}
+th{background:#f5f5f5;padding:7px 8px;text-align:left;font-size:10px;text-transform:uppercase;border-bottom:2px solid #FF6B00}
+th:last-child{text-align:right}.tot{background:#FFF8F0;font-weight:700;font-size:13px}.tot td{padding:9px 8px;border-top:2px solid #FF6B00}
+.pay{background:#F9FBF5;border:1px solid #C8E6C9;border-radius:8px;padding:12px;margin-top:14px;font-size:11px}
+.pay .row{margin-bottom:3px}.pay .k{color:#666;display:inline-block;min-width:110px}.foot{margin-top:18px;font-size:9px;color:#888;text-align:center}</style></head>
+<body>
+<div class="h"><div class="logo">Entrega<span>X</span></div><div style="text-align:right;font-size:10px;color:#555">Monterrey, N.L., México<br>www.entregax.com</div></div>
+<div class="title"><h1>ORDEN DE PAGO / COTIZACIÓN</h1><div style="font-size:11px">Folio: <b>${esc(ref)}</b> &nbsp;·&nbsp; ${hoy}</div></div>
+<div class="grid">
+  <div><span class="lbl">Cliente: </span><span class="v">${esc(r.client_name || order.client_name || '-')}</span></div>
+  <div><span class="lbl">Casillero: </span><span class="v">${esc(r.client_box_id || order.client_box_id || '-')}</span></div>
+  <div><span class="lbl">Servicio: </span><span class="v">${esc(r.service_label || '-')}</span></div>
+  <div><span class="lbl">Estado: </span><span class="v">${esc(r.status_label || r.status || '-')}</span></div>
+</div>
+<table><thead><tr><th>Guía</th><th style="text-align:center">Peso</th><th style="text-align:center">Cajas</th><th style="text-align:right">Importe (MXN)</th></tr></thead>
+<tbody>${filas || `<tr><td colspan="4" style="padding:10px;color:#777">Sin desglose por guía.</td></tr>`}
+<tr class="tot"><td colspan="3" style="text-align:right">TOTAL A PAGAR:</td><td style="text-align:right;color:#E65100">${fmt(r.amount)} ${esc(r.currency || 'MXN')}</td></tr></tbody></table>
+${(banco || clabe) ? `<div class="pay"><b>Datos de pago</b>
+  ${banco ? `<div class="row"><span class="k">Banco:</span> ${esc(banco)}</div>` : ''}
+  ${benef ? `<div class="row"><span class="k">Beneficiario:</span> ${esc(benef)}</div>` : ''}
+  ${clabe ? `<div class="row"><span class="k">CLABE:</span> ${esc(clabe)}</div>` : ''}
+  <div class="row"><span class="k">Concepto:</span> <b style="color:#E65100">${esc(ref)}</b></div>
+  <div style="margin-top:6px;color:#C62828;font-size:10px">Incluye el folio ${esc(ref)} en el concepto para que el pago se acredite.</div></div>` : ''}
+<div class="foot">Documento informativo generado el ${hoy}. No es un comprobante fiscal.</div>
+<script>window.onload=function(){setTimeout(function(){window.print()},300)}</script>
+</body></html>`;
+      win.document.open(); win.document.write(html); win.document.close();
+    } catch (e: any) {
+      try { win.document.body.innerHTML = 'No se pudo generar el PDF de la orden.'; } catch { /* */ }
+      setError('No se pudo generar el PDF de la orden.');
+    }
+  }, [token]);
+
   const cargarDetalle = useCallback(async (r: OrderRow, rowKey: string) => {
     const fuente = FUENTE_DETALLE[r.source];
     if (!fuente) return;
@@ -612,13 +686,21 @@ export default function PaymentOrdersHistoryPage() {
                         ) : <Typography variant="caption" color="text.disabled">—</Typography>}
                       </TableCell>
                       <TableCell align="center">
-                        {(r.has_pdf && (r.reference || r.folio)) ? (
-                          <Tooltip title="Descargar orden en PDF">
-                            <IconButton size="small" sx={{ color: '#C62828' }}
-                              onClick={() => window.open(`/orden-de-pago/${encodeURIComponent(String(r.reference || r.folio))}`, '_blank')}>
-                              <PictureAsPdfIcon fontSize="small" />
-                            </IconButton>
-                          </Tooltip>
+                        {(r.reference || r.folio) ? (
+                          r.has_pdf ? (
+                            <Tooltip title="Descargar orden en PDF (compartido por el asesor)">
+                              <IconButton size="small" sx={{ color: '#C62828' }}
+                                onClick={() => window.open(`/orden-de-pago/${encodeURIComponent(String(r.reference || r.folio))}`, '_blank')}>
+                                <PictureAsPdfIcon fontSize="small" />
+                              </IconButton>
+                            </Tooltip>
+                          ) : FUENTE_DETALLE[r.source] ? (
+                            <Tooltip title="Generar PDF de la orden">
+                              <IconButton size="small" sx={{ color: '#C62828' }} onClick={() => generarPdfOrden(r)}>
+                                <PictureAsPdfIcon fontSize="small" />
+                              </IconButton>
+                            </Tooltip>
+                          ) : <Typography variant="caption" color="text.disabled">—</Typography>
                         ) : <Typography variant="caption" color="text.disabled">—</Typography>}
                       </TableCell>
                     </TableRow>
