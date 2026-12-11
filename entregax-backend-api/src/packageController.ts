@@ -58,6 +58,7 @@ export async function fleteDePqtxDeLaGuia(
                     COALESCE(p.pkg_length, 30) AS l,
                     COALESCE(p.width_cm, p.pkg_width, 30) AS w,
                     COALESCE(p.height_cm, p.pkg_height, 30) AS h,
+                    p.service_type::text AS svc,
                     (p.pkg_length IS NULL
                      AND p.width_cm IS NULL AND p.pkg_width IS NULL
                      AND p.height_cm IS NULL AND p.pkg_height IS NULL) AS sin_dims,
@@ -65,6 +66,11 @@ export async function fleteDePqtxDeLaGuia(
                FROM packages p WHERE p.id = $1`,
             [packageId, addressId],
         )).rows[0] || {};
+        // 🛫 Aereo / TDI: la ultima milla ya va DENTRO del flete aereo, aun a
+        // destino foraneo por paqueteria. Cobrar aqui el flete PQTX lo DUPLICA
+        // (tarea 1235: una orden AIR_CHN_MX a Culiacan cargaba $476/guia de mas,
+        // $2,856 en 6 guias). Para estos servicios el flete al cliente es 0.
+        if (['AIR_CHN_MX', 'TDI_EXPRESS', 'TDI_AEREO'].includes(String(d.svc || '').toUpperCase())) return 0;
         if (!d.zip) return PISO_POR_CAJA * n;
         // Sin dimensiones reales NO cotizamos: el default 30x30x30 mete un peso
         // volumetrico fantasma (~5.4 kg) que, en zonas lejanas, inflaba la tarifa
