@@ -6559,11 +6559,34 @@ export const assignDeliveryInstructions = async (req: Request, res: Response) =>
             tracking: result.rows[0].tracking_internal
         });
 
-    } catch (error) {
-        console.error('Error al asignar instrucciones:', error);
-        res.status(500).json({ 
-            success: false, 
-            error: 'Error al guardar instrucciones de entrega' 
+    } catch (error: any) {
+        // Captura detallada para diagnosticar el error intermitente de la tarea
+        // 1165: el "Error al guardar instrucciones de entrega" es un catch-all y
+        // sin el detalle real (qué guía, qué tipo, qué excepción) no se puede
+        // pinpointear. Se persiste best-effort para poder revisarlo después sin
+        // depender de los logs del servidor.
+        console.error('Error al asignar instrucciones:', {
+            message: error?.message, stack: error?.stack,
+            packageType: (req.params as any)?.packageType, packageId: (req.params as any)?.packageId,
+            userId: (req as any)?.user?.userId,
+        });
+        try {
+            await pool.query(
+                `CREATE TABLE IF NOT EXISTS instruccion_entrega_errores (
+                   id SERIAL PRIMARY KEY, package_type TEXT, package_id TEXT, user_id INTEGER,
+                   error_message TEXT, error_stack TEXT, body JSONB, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`);
+            await pool.query(
+                `INSERT INTO instruccion_entrega_errores (package_type, package_id, user_id, error_message, error_stack, body)
+                 VALUES ($1,$2,$3,$4,$5,$6)`,
+                [(req.params as any)?.packageType || null, String((req.params as any)?.packageId || ''),
+                 (req as any)?.user?.userId || null, String(error?.message || '').slice(0, 2000),
+                 String(error?.stack || '').slice(0, 4000), JSON.stringify(req.body || {})]);
+        } catch (logErr: any) {
+            console.warn('[instrucciones] no pude guardar el error en bitácora:', logErr?.message);
+        }
+        res.status(500).json({
+            success: false,
+            error: 'Error al guardar instrucciones de entrega'
         });
     }
 };
