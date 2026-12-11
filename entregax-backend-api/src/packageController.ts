@@ -2352,13 +2352,21 @@ export const getShipmentByTracking = async (req: Request, res: Response): Promis
         // numéricos; package_uids (advisor) vienen como 'PKG-<id>'.
         let paymentOrderRef: string | null = null;
         let paymentMethodRef: string | null = null;
+        // Fuente única del total (tarea 1244): si la guía pertenece a una ORDEN
+        // de UNA sola guía, su total y su estado de pago se toman del monto
+        // GUARDADO en la orden, no del recálculo del paquete. Así el ficha del
+        // escáner (pestaña "Rastrear") deja de mostrar un flete que la orden no
+        // cobró y coincide con el chat de Cajito, el PDF y la orden.
+        let ordenTotalGuardado: number | null = null;
+        let ordenEsUnaGuia = false;
+        let ordenPagadaGuardado = false;
         try {
             const ordRes = await pool.query(
-                `SELECT payment_reference, payment_method FROM (
-                    SELECT payment_reference, payment_method, created_at, package_ids AS ids, status
+                `SELECT payment_reference, payment_method, amount, status, ids FROM (
+                    SELECT payment_reference, payment_method, created_at, package_ids AS ids, status, amount
                       FROM pobox_payments WHERE LOWER(COALESCE(status,'')) NOT IN ('cancelled','cancelado','expired')
                     UNION ALL
-                    SELECT payment_reference, NULL::text AS payment_method, created_at, package_uids AS ids, status
+                    SELECT payment_reference, NULL::text AS payment_method, created_at, package_uids AS ids, status, amount
                       FROM advisor_payment_orders WHERE LOWER(COALESCE(status,'')) NOT IN ('cancelled','cancelado','expired')
                  ) o
                  WHERE o.payment_reference IS NOT NULL AND EXISTS (
@@ -2372,8 +2380,16 @@ export const getShipmentByTracking = async (req: Request, res: Response): Promis
                  LIMIT 1`,
                 [pkg.id, pkg.master_id || null]
             );
-            paymentOrderRef = ordRes.rows[0]?.payment_reference || null;
-            paymentMethodRef = ordRes.rows[0]?.payment_method || null;
+            const ord = ordRes.rows[0];
+            paymentOrderRef = ord?.payment_reference || null;
+            paymentMethodRef = ord?.payment_method || null;
+            if (ord) {
+                const ids = Array.isArray(ord.ids) ? ord.ids : [];
+                ordenEsUnaGuia = ids.length === 1; // override seguro: orden inequívoca de una sola guía
+                ordenPagadaGuardado = ['completed', 'paid', 'pagado'].includes(String(ord.status || '').toLowerCase());
+                const amt = parseFloat(ord.amount);
+                ordenTotalGuardado = Number.isFinite(amt) && amt > 0 ? amt : null;
+            }
         } catch (e) {
             console.warn('[getShipmentByTracking] lookup orden de pago:', (e as Error).message);
         }
@@ -2926,7 +2942,7 @@ export const getShipmentByTracking = async (req: Request, res: Response): Promis
                     // Foto del paquete (PO Box scan o foto MoJie del flujo China)
                     imageUrl: resolvedImageUrl,
                     paymentStatus: pkg.payment_status || null,
-                    clientPaid: pkg.client_paid === true,
+                    clientPaid: (ordenEsUnaGuia && ordenTotalGuardado != null) ? ordenPagadaGuardado : (pkg.client_paid === true),
                     clientPaidAt: pkg.client_paid_at || null,
                     consolidationId: pkg.consolidation_id || null,
                     // ETA marítimo: se asigna a la semana/contenedor (containers.eta).
@@ -2946,6 +2962,9 @@ export const getShipmentByTracking = async (req: Request, res: Response): Promis
                     // paquetería nacional; si hay un assigned_cost_mxn guardado mayor
                     // (servicios no-PO Box: marítimo/aéreo/DHL), se usa ese.
                     totalCost: (() => {
+                        // Fuente única (1244): una guía cuya ORDEN es de una sola
+                        // guía usa el total GUARDADO de la orden, no el recálculo.
+                        if (ordenEsUnaGuia && ordenTotalGuardado != null) return ordenTotalGuardado;
                         const tc = parseFloat(pkg.registered_exchange_rate) || 0;
                         const ventaMxn = (parseFloat(pkg.pobox_venta_usd) || 0) * tc;
                         const gex = parseFloat(pkg.gex_total_cost) || 0;
@@ -3014,8 +3033,14 @@ export const getShipmentByTracking = async (req: Request, res: Response): Promis
                     airPricePerKgUsd: airPerKgUsd > 0 ? airPerKgUsd : null,
                     airSalePriceUsd: pkg.air_sale_price != null ? parseFloat(pkg.air_sale_price) : null,
                     airExchangeRate: airTc > 0 ? airTc : null,
-                    montoPagado: pkg.monto_pagado != null ? parseFloat(pkg.monto_pagado) : null,
-                    saldoPendiente: pkg.saldo_pendiente != null ? parseFloat(pkg.saldo_pendiente) : null,
+                    // Fuente única (1244): en una orden de una sola guía, pagado y
+                    // saldo salen del total GUARDADO, no del recálculo del paquete.
+                    montoPagado: (ordenEsUnaGuia && ordenTotalGuardado != null)
+                        ? (ordenPagadaGuardado ? ordenTotalGuardado : 0)
+                        : (pkg.monto_pagado != null ? parseFloat(pkg.monto_pagado) : null),
+                    saldoPendiente: (ordenEsUnaGuia && ordenTotalGuardado != null)
+                        ? (ordenPagadaGuardado ? 0 : ordenTotalGuardado)
+                        : (pkg.saldo_pendiente != null ? parseFloat(pkg.saldo_pendiente) : null),
                     currentBranch: (() => {
                         // Determinar ubicación real según status (master o hijas) y warehouse_location.
                         // PRIORIDAD: el `status` manda sobre `warehouse_location`, ya que
