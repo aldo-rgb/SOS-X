@@ -57,6 +57,7 @@ import MonetizationOnIcon from '@mui/icons-material/MonetizationOn';
 // VerifiedUserIcon removido - Verificaciones ahora en Paneles > Admin
 import ReceiptLongIcon from '@mui/icons-material/ReceiptLong';
 import ReportProblemIcon from '@mui/icons-material/ReportProblem';
+import ManageSearchIcon from '@mui/icons-material/ManageSearch';
 // PaymentsIcon removido - Pago Proveedores ahora en Paneles > Admin
 import LoginPage from './pages/LoginPage';
 import ResetPasswordPage from './pages/ResetPasswordPage';
@@ -103,6 +104,7 @@ import TesoreriaSucursalPage from './pages/TesoreriaSucursalPage';
 import WarehouseHubPage from './pages/WarehouseHubPage';
 import AccountingHubPage from './pages/AccountingHubPage';
 import CobroExcepcionesPage from './pages/CobroExcepcionesPage';
+import PaymentOrdersHistoryPage from './pages/PaymentOrdersHistoryPage';
 import SecurityIcon from '@mui/icons-material/Security';
 import NotificationsIcon from '@mui/icons-material/Notifications';
 import DescriptionIcon from '@mui/icons-material/Description';
@@ -249,6 +251,7 @@ const menuItemsConfig: Array<{
       { key: 'cobranza', icon: <ReceiptLongIcon /> },         // Dashboard de Cobranza
     ]
   },
+  { key: 'ordenesHistorial', icon: <ManageSearchIcon /> }, // Consulta de órdenes/cotizaciones (1241)
   { key: 'cobroExcepciones', icon: <ReportProblemIcon /> }, // Excepciones de cobro (1242)
   { key: 'commissions', icon: <MonetizationOnIcon /> },
   { key: 'permissions', icon: <SecurityIcon /> },
@@ -850,22 +853,22 @@ function App() {
       
       // admin: Dashboard, Reportes Ventas, Usuarios, Herramientas (incluye Contabilidad/Tesoreria), Caja, Comisiones, Permisos
       if (role === 'admin') {
-        return ['dashboard', 'salesReport', 'clients', 'tasks', 'panels', 'cajaChicaGroup', 'commissions', 'permissions', 'cobroExcepciones'].includes(item.key);
+        return ['dashboard', 'salesReport', 'clients', 'tasks', 'panels', 'cajaChicaGroup', 'commissions', 'permissions', 'cobroExcepciones', 'ordenesHistorial'].includes(item.key);
       }
 
       // director: Dashboard, Herramientas (incluye Contabilidad/Tesorería), Caja CC, Comisiones, Empresas (solo Banco/Syncfy)
       if (role === 'director') {
-        return ['dashboard', 'tasks', 'panels', 'cajaChicaGroup', 'commissions', 'fiscal', 'cobroExcepciones'].includes(item.key);
+        return ['dashboard', 'tasks', 'panels', 'cajaChicaGroup', 'commissions', 'fiscal', 'cobroExcepciones', 'ordenesHistorial'].includes(item.key);
       }
 
       // finanzas: Dashboard, Herramientas (incluye Contabilidad/Tesorería), Caja CC
       if (role === 'finanzas') {
-        return ['dashboard', 'panels', 'cajaChicaGroup', 'cobroExcepciones'].includes(item.key);
+        return ['dashboard', 'panels', 'cajaChicaGroup', 'cobroExcepciones', 'ordenesHistorial'].includes(item.key);
       }
 
       // accountant (contador): Dashboard + Herramientas + Empresas (solo columna Syncfy)
       if (role === 'accountant' || role === 'contador') {
-        return ['dashboard', 'panels', 'fiscal', 'cobroExcepciones'].includes(item.key);
+        return ['dashboard', 'panels', 'fiscal', 'cobroExcepciones', 'ordenesHistorial'].includes(item.key);
       }
 
       // abogado: Dashboard + Herramientas + Documentos Legales
@@ -2128,6 +2131,7 @@ function App() {
           setCajaChicaExpanded(true);
         }
         return null;
+      case 'ordenesHistorial': return <PaymentOrdersHistoryPage />; // Consulta de órdenes/cotizaciones (1241)
       case 'cobroExcepciones': return <CobroExcepcionesPage />; // Excepciones de cobro (1242)
       case 'commissions': return <CommissionsPage />; // Comisiones (incluye tipos de servicio)
       case 'cajaChica': return <CajaChicaPage />; // Caja CC (fallback legacy)

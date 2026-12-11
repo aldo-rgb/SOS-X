@@ -756,6 +756,7 @@
       "instructions": "Addresses",
       "suppliers": "Supplier Costing",
       "commissions": "Commissions",
+      "ordenesHistorial": "Orders & Quotes",
       "cobroExcepciones": "Billing Exceptions",
       "reports": "Reports",
       "verifications": "KYC Verifications",
