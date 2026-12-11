@@ -2137,21 +2137,35 @@ export const addClientFiscalProfile = async (req: Request, res: Response): Promi
     const cnt = await pool.query(`SELECT COUNT(*)::int AS n FROM client_fiscal_profiles WHERE user_id = $1`, [clientId]);
     const isDefault = (cnt.rows[0]?.n || 0) === 0; // el primero queda como predeterminado
 
+    // UPSERT: el cliente edita sus datos fiscales desde este mismo endpoint (la
+    // app solo hace POST, no hay ruta de edición). Hay un único (user_id, rfc), así
+    // que re-guardar el MISMO RFC —para corregir razón social/CP/régimen— chocaba
+    // con el índice y tronaba con "Error al guardar datos fiscales" (TKT-2026-4214).
+    // Ahora si el RFC ya existe para ese cliente, se ACTUALIZA; no se toca su
+    // is_default (quien ya era predeterminado lo sigue siendo).
     const ins = await pool.query(
       `INSERT INTO client_fiscal_profiles (user_id, razon_social, rfc, codigo_postal, regimen_fiscal, uso_cfdi, is_default)
        VALUES ($1,$2,$3,$4,$5,$6,$7)
+       ON CONFLICT (user_id, upper(trim(rfc))) DO UPDATE SET
+         razon_social = EXCLUDED.razon_social,
+         codigo_postal = EXCLUDED.codigo_postal,
+         regimen_fiscal = EXCLUDED.regimen_fiscal,
+         uso_cfdi = EXCLUDED.uso_cfdi
        RETURNING id, razon_social, rfc, codigo_postal, regimen_fiscal, uso_cfdi, is_default`,
       [clientId, String(razon_social).trim(), rfcU, String(codigo_postal).trim(), String(regimen_fiscal).trim(), (uso_cfdi || 'G03').trim(), isDefault]
     );
+    const row = ins.rows[0];
 
-    // Mantener users.fiscal_* como caché del predeterminado (lo usa createInvoice)
-    if (isDefault) {
+    // Mantener users.fiscal_* como caché del predeterminado (lo usa createInvoice).
+    // Se mira el is_default REAL de la fila (tras el upsert), no el calculado: al
+    // editar el perfil predeterminado hay que reflejarlo aunque no sea el primero.
+    if (row.is_default) {
       await pool.query(
         `UPDATE users SET fiscal_razon_social=$1, fiscal_rfc=$2, fiscal_codigo_postal=$3, fiscal_regimen_fiscal=$4, fiscal_uso_cfdi=$5 WHERE id=$6`,
-        [String(razon_social).trim(), rfcU, String(codigo_postal).trim(), String(regimen_fiscal).trim(), (uso_cfdi || 'G03').trim(), clientId]
+        [row.razon_social, row.rfc, row.codigo_postal, row.regimen_fiscal, row.uso_cfdi, clientId]
       );
     }
-    return res.json({ success: true, profile: ins.rows[0] });
+    return res.json({ success: true, profile: row });
   } catch (e: any) {
     console.error('[fiscal-profiles] add:', e);
     return res.status(500).json({ error: 'Error al guardar datos fiscales' });
