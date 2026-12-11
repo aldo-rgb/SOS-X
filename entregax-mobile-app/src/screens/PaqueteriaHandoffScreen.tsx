@@ -43,8 +43,13 @@ const normalizeBarcode = (raw: string): string => {
     v = v.replace(/track-/gi, 'track/');
   }
 
-  // Extraer tracking de URL .../track/CODIGO o .../t/CODIGO
-  const urlMatch = v.match(/(?:track|t)[/-]([A-Z0-9'_-]+)/i);
+  // Extraer tracking de URL .../track/CODIGO o .../t/CODIGO.
+  // OJO: "track|t" DEBE ir pegado a inicio de cadena, "/" o ".", para que sea un
+  // segmento de URL y no una letra en medio de la guia. Sin ese ancla, la "t"
+  // suelta mordia cualquier guia que terminara en "t-NNN": AIR2623539uirgt-001
+  // se truncaba a "001" (solo el numero de caja) y la carga de eVISA no avanzaba
+  // (tarea 1203, TKT-2026-4158).
+  const urlMatch = v.match(/(?:^|[/.])(?:track|t)[/-]([A-Z0-9'_-]+)/i);
   if (urlMatch) v = urlMatch[1].replace(/'/g, '-');
 
   // Auto-insertar guion si viene pegado (US2722344044 → US-2722344044)
@@ -317,8 +322,11 @@ export default function PaqueteriaHandoffScreen({ navigation, route }: any) {
     return m || null;
   };
 
-  const processCode = useCallback(async (rawCode: string) => {
-    const code = normalizeBarcode(rawCode);
+  const processCode = useCallback(async (rawCode: string, opts?: { skipNormalize?: boolean }) => {
+    // skipNormalize: el codigo viene de los datos de la app (boton "Cargar" de la
+    // lista), no de un escaneo, asi que es una guia completa confiable y no se le
+    // aplica la normalizacion de barcodes (que podria truncarla). Tarea 1203.
+    const code = opts?.skipNormalize ? rawCode.trim() : normalizeBarcode(rawCode);
     // El candado es un ref, no el estado `loading`: una copia vieja de esta
     // función veía loading=false aunque hubiera una petición en vuelo y mandaba
     // el código de todos modos.
@@ -774,7 +782,7 @@ export default function PaqueteriaHandoffScreen({ navigation, route }: any) {
                     {mode === 'cargar_unidad' && !done && (
                       <TouchableOpacity
                         disabled={loading}
-                        onPress={() => { setShowList(false); processCode(item.tracking_number); }}
+                        onPress={() => { setShowList(false); processCode(item.tracking_number, { skipNormalize: true }); }}
                         style={{ backgroundColor: loading ? '#A5D6A7' : '#2E7D32', borderRadius: 8, paddingHorizontal: 12, paddingVertical: 7, flexDirection: 'row', alignItems: 'center', gap: 4 }}
                       >
                         <MaterialIcons name="local-shipping" size={15} color="#fff" />
