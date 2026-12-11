@@ -6575,6 +6575,43 @@ export const clientLookup = async (req: AuthRequest, res: Response): Promise<voi
     paymentOrders.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
     paymentOrders = paymentOrders.slice(0, 50);
 
+    // --- 4b) Fuente única del total (tarea 1244) ----------------------
+    // El panel "Rastrear" mostraba el costo/saldo RECALCULADO en el paquete
+    // (assigned_cost_mxn / saldo_pendiente), que puede incluir un flete que la
+    // ORDEN no cobró, y además quedaba "pendiente" aunque la orden ya estuviera
+    // pagada. El chat de Cajito ya lee el total guardado de la orden y se
+    // contradecía con esta pestaña (caso de una orden pagada: chat $1,698.20 vs
+    // Rastrear $2,174.30). Aquí se alinea: para una guía cuya ORDEN es de UNA
+    // sola guía (caso inequívoco), su total y su saldo se toman del monto
+    // GUARDADO en la orden, no del recálculo del paquete.
+    try {
+      const idsDeOrden = (raw: any): number[] =>
+        (Array.isArray(raw) ? raw : []).map((x) => Number(String(x).replace(/[^0-9]/g, ''))).filter((n) => Number.isFinite(n) && n > 0);
+      const ordenPorPaquete = new Map<number, { amount: number; pagada: boolean; ref: string | null }>();
+      for (const o of paymentOrders) {
+        if (String(o.status).toLowerCase() === 'cancelled') continue;
+        const ids = idsDeOrden(o.package_ids);
+        if (ids.length !== 1) continue; // solo órdenes de UNA guía: override seguro
+        const pid = ids[0] as number;
+        const pagada = ['paid', 'completed'].includes(String(o.status).toLowerCase()) || !!o.paid_at;
+        const prev = ordenPorPaquete.get(pid);
+        if (!prev || (pagada && !prev.pagada)) {
+          ordenPorPaquete.set(pid, { amount: Number(o.amount) || 0, pagada, ref: o.payment_reference || null });
+        }
+      }
+      for (const p of allPackages) {
+        const o = ordenPorPaquete.get(Number(p.id));
+        if (!o || !(o.amount > 0)) continue;
+        p.assigned_cost_mxn = o.amount;
+        p.saldo_pendiente = o.pagada ? 0 : o.amount;
+        p.client_paid = o.pagada || !!p.client_paid;
+        (p as any).orden_ref = o.ref;
+        (p as any).total_orden = o.amount;
+      }
+    } catch (e: any) {
+      console.warn('[cajito/client-lookup] no pude alinear total con la orden:', e?.message);
+    }
+
     // --- 5) Movimientos recientes (de los paquetes activos) -----------
     let movements: any[] = [];
     try {

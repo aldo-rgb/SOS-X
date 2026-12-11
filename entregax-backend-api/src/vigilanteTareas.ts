@@ -91,23 +91,32 @@ export async function registrarPregunta(taskId: number, preguntaCommentId: numbe
  */
 export async function tareasConRespuestaDeJS(): Promise<Array<{ task_id: number; pendiente_id: number; respuesta: string | null }>> {
   await ensureVigilanteTable();
+  // Una tarea tiene respuesta pendiente de atender cuando Juan Segura comentó
+  // DESPUÉS del último comentario de Claude (autor 3). Así se detecta cada vuelta
+  // de la conversación: tras responderle, su siguiente comentario vuelve a ser más
+  // nuevo que el mío y se detecta otra vez. NO se usa resumed_at para esto: antes,
+  // al marcar "retomada" se dejaban de ver sus respuestas nuevas (bug 1244).
   const r = await pool.query(
-    `SELECT vp.id AS pendiente_id, vp.task_id,
-            (SELECT c.body FROM task_comments c
-              WHERE c.task_id = vp.task_id AND c.author_id = $1 AND c.created_at > vp.pregunta_at
-              ORDER BY c.created_at DESC LIMIT 1) AS respuesta
+    `SELECT DISTINCT ON (vp.task_id) vp.task_id, vp.id AS pendiente_id,
+            js.body AS respuesta
        FROM vigilante_pendientes vp
-      WHERE vp.resumed_at IS NULL
-        AND EXISTS (
-          SELECT 1 FROM task_comments c
-           WHERE c.task_id = vp.task_id AND c.author_id = $1 AND c.created_at > vp.pregunta_at
-        )
-      ORDER BY vp.pregunta_at ASC`,
-    [JUAN_SEGURA_ID]);
-  // Marcar answered_at (una vez) para las que acaban de contestarse.
+       JOIN LATERAL (
+         SELECT c.body, c.created_at
+           FROM task_comments c
+          WHERE c.task_id = vp.task_id AND c.author_id = $1
+            AND c.created_at > COALESCE(
+                  (SELECT MAX(cl.created_at) FROM task_comments cl
+                    WHERE cl.task_id = vp.task_id AND cl.author_id = $2),
+                  vp.pregunta_at)
+          ORDER BY c.created_at DESC
+          LIMIT 1
+       ) js ON TRUE
+      ORDER BY vp.task_id, vp.id DESC`,
+    [JUAN_SEGURA_ID, CLAUDE_AUTHOR_ID]);
+  // Marca answered_at para seguimiento (no afecta la detección).
   const ids = r.rows.map((x: any) => x.pendiente_id);
   if (ids.length) {
-    await pool.query(`UPDATE vigilante_pendientes SET answered_at = COALESCE(answered_at, NOW()) WHERE id = ANY($1::int[])`, [ids]);
+    await pool.query(`UPDATE vigilante_pendientes SET answered_at = NOW(), resumed_at = NULL WHERE id = ANY($1::int[])`, [ids]);
   }
   return r.rows;
 }
