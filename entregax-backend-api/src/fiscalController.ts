@@ -319,6 +319,42 @@ export const createInvoice = async (
       return { success: false, deferred: true, error: 'Facturación automática de PayPal desactivada — pendiente por timbrar' };
     }
 
+    // 0.c 🛡️ Idempotencia antes de timbrar (tarea 1229): si esta orden/pago YA
+    //     tiene un CFDI VIGENTE, no se timbra otra vez y se devuelve el existente.
+    //     Evita el doble timbrado cuando el barredor o la validación de los cortes
+    //     de bancos vuelven a correr sobre el mismo pago (caso UW-350832BA: una
+    //     misma orden quedó timbrada dos veces). Un CFDI CANCELADO no cuenta: ahí
+    //     sí se puede re-timbrar. La verificación es por payment_reference cuando
+    //     existe (la orden), y si no, por (payment_id, payment_type).
+    try {
+      const dupSql = paymentData.paymentReference
+        ? `payment_reference = $1`
+        : `payment_id = $1 AND payment_type = $2`;
+      const dupArgs: any[] = paymentData.paymentReference
+        ? [paymentData.paymentReference]
+        : [String(paymentData.paymentId), paymentData.paymentType];
+      const dup = await pool.query(
+        `SELECT uuid_sat, fiscal_emitter_id FROM facturas_emitidas
+          WHERE ${dupSql}
+            AND uuid_sat IS NOT NULL
+            AND LOWER(COALESCE(status,'valid')) NOT IN ('canceled','cancelled','cancelada')
+          ORDER BY created_at DESC LIMIT 1`,
+        dupArgs);
+      if (dup.rows[0]) {
+        console.log(`🛡️ [idempotencia] ${paymentData.paymentReference || paymentData.paymentId} ya tiene CFDI vigente (${dup.rows[0].uuid_sat}); no se timbra otra vez.`);
+        const { urlPublicaFactura } = await import('./facturaArchivo');
+        return {
+          success: true,
+          uuid: dup.rows[0].uuid_sat,
+          pdfUrl: urlPublicaFactura(dup.rows[0].uuid_sat, 'pdf') || undefined,
+          xmlUrl: urlPublicaFactura(dup.rows[0].uuid_sat, 'xml') || undefined,
+          emitterId: dup.rows[0].fiscal_emitter_id || undefined,
+        };
+      }
+    } catch (e: any) {
+      console.warn('[idempotencia] no pude verificar CFDI existente:', e?.message);
+    }
+
     // 1. Obtener datos fiscales del usuario
     const userResult = await pool.query(`
       SELECT 
