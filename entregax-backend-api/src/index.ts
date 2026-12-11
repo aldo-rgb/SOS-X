@@ -190,6 +190,7 @@ import {
   listarRazonesSocialesDeCliente,
   subirConstanciaDeRazonSocialDeCliente,
 } from './fiscalConstanciaController';
+import { listarCobroExcepciones, resolverCobroExcepcion } from './cobroExcepciones';
 import {
   createPaymentOrder,
   capturePaymentOrder,
@@ -2876,6 +2877,10 @@ app.post('/api/legacy/clients/chartback', authenticateToken, requireRole(ROLES.S
 app.post('/api/legacy/clients/chartback-i', authenticateToken, requireRole(ROLES.SUPER_ADMIN, ROLES.BRANCH_MANAGER, ROLES.DIRECTOR), setChartbackI);
 app.delete('/api/legacy/clients/:id', authenticateToken, requireRole(ROLES.SUPER_ADMIN), deleteLegacyClient);
 app.get('/api/legacy/clients/:boxId/external', authenticateToken, requireRole(ROLES.SUPER_ADMIN, ROLES.BRANCH_MANAGER, ROLES.ADMIN, ROLES.DIRECTOR, ROLES.WAREHOUSE_OPS, ROLES.CUSTOMER_SERVICE), getLegacyClientExternalData);
+
+// Excepciones de cobro (tareas 1242/1243): consulta y resolución. Gerencia/Dirección.
+app.get('/api/admin/cobro-excepciones', authenticateToken, requireMinLevel(ROLES.ADMIN), listarCobroExcepciones);
+app.patch('/api/admin/cobro-excepciones/:id', authenticateToken, requireMinLevel(ROLES.ADMIN), resolverCobroExcepcion);
 app.get('/api/legacy/ine-proxy', authenticateToken, proxyIneImage);
 app.get('/api/legacy/quotes/pendings', authenticateToken, requireRole(ROLES.SUPER_ADMIN, ROLES.BRANCH_MANAGER, ROLES.ADMIN, ROLES.DIRECTOR, ROLES.WAREHOUSE_OPS, ROLES.CUSTOMER_SERVICE), getLegacyQuotesPendings);
 app.get('/api/legacy/quotes/pendings/:boxId', authenticateToken, requireRole(ROLES.SUPER_ADMIN, ROLES.BRANCH_MANAGER, ROLES.ADMIN, ROLES.DIRECTOR, ROLES.WAREHOUSE_OPS, ROLES.CUSTOMER_SERVICE), getLegacyQuotesPendings);

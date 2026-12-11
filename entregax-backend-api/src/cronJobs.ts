@@ -9,6 +9,7 @@ import { runFacturapiSyncAll } from './facturapiController';
 import { runMJCustomerFclSync } from './mjcustomerFclSync';
 import { runDatabaseBackup } from './dbBackupService';
 import { startResumenCompletadasCron } from './resumenCompletadas';
+import { startCobroExcepcionesAlertaCron, startCobroExcepcionesReporteDiarioCron } from './cobroExcepciones';
 
 // Buzón de Cajito: revisar el correo cada 3 minutos (solo si está configurado).
 const startCajitoCorreosCron = () => {
@@ -2578,6 +2579,10 @@ export const initCronJobs = () => {
   startAvisosProgramadosCron();
   startResumenCompletadasCron();
   startCajitoCorreosCron();
+  // Excepciones de cobro (tareas 1242/1243): alerta no bloqueante cada 20 min y
+  // reporte diario a las 7:30am.
+  startCobroExcepcionesAlertaCron();
+  startCobroExcepcionesReporteDiarioCron();
 };
 
 export default initCronJobs;
