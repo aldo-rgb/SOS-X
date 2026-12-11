@@ -2114,6 +2114,7 @@ export const getShipmentByTracking = async (req: Request, res: Response): Promis
             let dhlSaldoPendiente: number | null = null;
             let dhlImportUsd: number | null = null;
             let dhlExchangeRate: number | null = null;
+            let dhlNationalTotal: number | null = null;
             if (fallbackKind === 'dhl') {
                 const masterTk = fallbackRow.master_tracking || fallbackRow.tracking_number || null;
                 let boxes: any[] = [fallbackRow];
@@ -2126,6 +2127,7 @@ export const getShipmentByTracking = async (req: Request, res: Response): Promis
                                CASE WHEN costo_retenido THEN NULL ELSE import_cost_usd END AS import_cost_usd,
                                exchange_rate,
                                CASE WHEN costo_retenido THEN NULL ELSE saldo_pendiente END AS saldo_pendiente,
+                               CASE WHEN costo_retenido THEN NULL ELSE national_cost_mxn END AS national_cost_mxn,
                                monto_pagado, paid_at
                         FROM dhl_shipments WHERE secondary_tracking = $1 ORDER BY id
                     `, [masterTk]);
@@ -2168,9 +2170,18 @@ export const getShipmentByTracking = async (req: Request, res: Response): Promis
                 const hayPendientes = boxes.some((b: any) => !b.paid_at);
                 const cajasACobrar = hayPendientes ? boxes.filter((b: any) => !b.paid_at) : boxes;
                 dhlTotalCost = cajasACobrar.reduce((s, b) => s + importeDeCaja(b), 0);
-                // La paquetería se cobra a nivel guía (no por caja).
-                const nationalCostForTotal = Number(fallbackRow.national_cost_mxn) || 0;
-                if (nationalCostForTotal > 0) dhlTotalCost = (dhlTotalCost || 0) + nationalCostForTotal;
+                // Paquetería nacional: en DHL por Paquete Express a destino fuera
+                // de Nuevo León se cotiza POR CAJA (mínimo $400/caja), así que
+                // cada caja trae su propio national_cost_mxn. Hay que sumar el de
+                // TODAS las cajas a cobrar. Antes se tomaba solo el de la guía
+                // master (fallbackRow) y el Escáner mostraba una sola caja de
+                // última milla: faltaba el flete de las demás, por eso el master
+                // salía más barato que la orden y el PDF (tarea 1240,
+                // UW-3107C703: Escáner $5,388.60 vs $5,969.60 correctos).
+                // Para una sola caja sigue siendo su propio national_cost_mxn.
+                dhlNationalTotal = cajasACobrar.reduce(
+                    (s: number, b: any) => s + (Number(b.national_cost_mxn) || 0), 0);
+                if ((dhlNationalTotal || 0) > 0) dhlTotalCost = (dhlTotalCost || 0) + (dhlNationalTotal || 0);
                 dhlTotalCost = Math.round((dhlTotalCost || 0) * 100) / 100;
                 dhlTaxTotal = boxes.reduce((s, b) => s + (Number(b.import_tax_mxn) || 0), 0);
                 dhlMontoPagado = boxes.reduce((s, b) => s + (Number(b.monto_pagado) || 0), 0);
@@ -2228,9 +2239,14 @@ export const getShipmentByTracking = async (req: Request, res: Response): Promis
                         nationalCarrier: fallbackRow.national_carrier || null,
                         nationalTracking: shortPqtxTracking(fallbackRow.national_tracking),
                         nationalLabelUrl: fallbackRow.national_label_url || null,
-                        // Costo de la paquetería nacional (Paquete Express, etc.) para el desglose.
-                        nationalCost: (fallbackKind === 'dhl' && fallbackRow.national_cost_mxn != null)
-                            ? Number(fallbackRow.national_cost_mxn) : null,
+                        // Costo de la paquetería nacional (Paquete Express, etc.) para el
+                        // desglose. Es la SUMA por caja (dhlNationalTotal), no la de una sola
+                        // caja, para que el "+ Última milla" del Escáner cuadre con la orden
+                        // y el PDF (tarea 1240).
+                        nationalCost: (fallbackKind === 'dhl' && (dhlNationalTotal || 0) > 0)
+                            ? dhlNationalTotal
+                            : ((fallbackKind === 'dhl' && fallbackRow.national_cost_mxn != null)
+                                ? Number(fallbackRow.national_cost_mxn) : null),
                         // 🚢 ETA / semana / contenedor marítimo (containers.eta vía container_id)
                         eta: fallbackRow.container_eta || null,
                         containerWeek: fallbackRow.container_week ?? null,
