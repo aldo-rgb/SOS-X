@@ -370,9 +370,14 @@ const _readConstanciaStatus = async (userId: number, res: Response): Promise<any
     const daysToExpire = validUntilDate
       ? Math.ceil((validUntilDate.getTime() - today.getTime()) / (24 * 60 * 60 * 1000))
       : null;
+    // El bucket es privado: la URL cruda de S3 devuelve AccessDenied (XML), que
+    // el navegador enseña como "códigos raros" al abrir la constancia (tarea
+    // 1238). Se firma, igual que los demás endpoints de constancia.
+    const { signS3UrlIfNeeded } = await import('./s3Service');
+    const fileUrlFirmada = (await signS3UrlIfNeeded(row.file_url, 7 * 24 * 60 * 60)) || row.file_url;
     return res.json({
       exists: true,
-      file_url: row.file_url,
+      file_url: fileUrlFirmada,
       original_filename: row.original_filename,
       issued_at: row.issued_at ? isoDate(new Date(row.issued_at)) : null,
       valid_until: row.valid_until ? isoDate(new Date(row.valid_until)) : null,
