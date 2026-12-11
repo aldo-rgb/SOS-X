@@ -1063,20 +1063,25 @@ export default function RelabelingModulePage({ onBack }: { onBack?: () => void }
   <div class="label-page${isLast ? '' : ' page-break'}">
     <div class="air-tn">${String(box.tnCompact)}</div>
     <div class="barcode-box"><svg id="barcode_${idx}"></svg></div>
+    <div class="qr-box"><div id="qrcode_${idx}"></div><div class="qr-lbl">TRACKING</div></div>
     <div class="peso"><span class="peso-lbl">PESO</span><span class="peso-val">${box.weight != null ? Number(box.weight).toFixed(1) + ' kg' : '—'}</span></div>
   </div>`;
         }).join('\n');
         const html = `<!DOCTYPE html>
 <html><head><meta charset="utf-8"/><title>Etiqueta ${boxes[0].tnCompact}</title>
 <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.5/dist/JsBarcode.all.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
 <style>
   @page { size: 4in 6in; margin: 0; }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body { font-family: Arial, sans-serif; }
-  .label-page { padding: 0.25in; width: 4in; height: 6in; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 26px; }
+  .label-page { padding: 0.25in; width: 4in; height: 6in; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; }
   .page-break { page-break-after: always; }
   .air-tn { font-family: 'Courier New', monospace; font-size: 30px; font-weight: 900; color: #000; text-align: center; letter-spacing: 1px; word-break: break-all; }
   .barcode-box { text-align: center; }
+  .qr-box { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+  .qr-box img { width: 150px !important; height: 150px !important; }
+  .qr-lbl { font-size: 10px; font-weight: 700; letter-spacing: 2px; color: #000; }
   .peso { display: flex; flex-direction: column; align-items: center; gap: 4px; }
   .peso-lbl { font-size: 14px; font-weight: 700; letter-spacing: 3px; color: #000; }
   .peso-val { font-size: 52px; font-weight: 900; color: #000; }
@@ -1084,6 +1089,7 @@ export default function RelabelingModulePage({ onBack }: { onBack?: () => void }
 ${pages}
 <script>
   ${boxes.map((box, idx) => `JsBarcode('#barcode_${idx}', '${String(box.tnCompact).replace(/'/g, "\\'")}', {format:'CODE128',displayValue:false,height:95,width:2.4,margin:0});`).join('\n  ')}
+  ${boxes.map((box, idx) => `try { var qr_${idx} = qrcode(0,'M'); qr_${idx}.addData('${String(box.tnCompact).replace(/'/g, "\\'")}'); qr_${idx}.make(); document.getElementById('qrcode_${idx}').innerHTML = qr_${idx}.createImgTag(3); } catch(e){}`).join('\n  ')}
   window.addEventListener('load', function(){ setTimeout(function(){ window.print(); }, 400); });
 </script></body></html>`;
         printWindow.document.write(html);
