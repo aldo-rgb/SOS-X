@@ -546,6 +546,23 @@ export const autoInvoicePoboxPayment = async (paymentId: number): Promise<void> 
     if (!pp) return;
     if (!pp.requiere_factura || pp.facturada) return;
 
+    // 🧾 Cliente que factura por DEPÓSITO global, no por orden (tarea 1229): la
+    // auto-factura por orden NO se dispara; su CFDI se emite por su depósito
+    // (factura manual del pago global). Evita el doble timbrado depósito↔orden en
+    // clientes de crédito, que antes cancelaban a mano.
+    try {
+      const fd = await pool.query(
+        `SELECT COALESCE(factura_por_deposito, FALSE) AS fd FROM users WHERE id = $1`,
+        [pp.user_id]
+      );
+      if (fd.rows[0]?.fd === true) {
+        console.log(`🧾 [auto-factura] pago ${pp.id}: cliente ${pp.user_id} factura por depósito → no se timbra por orden`);
+        return;
+      }
+    } catch (e: any) {
+      console.warn(`[auto-factura] no pude verificar factura_por_deposito del cliente ${pp.user_id}:`, e?.message);
+    }
+
     // Reglas de la tarea 581: conciliada con el banco, del mes en curso y una
     // factura por cada pago. Ver facturacionReglas.ts.
     const { evaluarFacturable, actualizarEstadoFacturada } = await import('./facturacionReglas');
@@ -613,6 +630,12 @@ export const sweepPendingAutoInvoices = async (): Promise<void> => {
           AND COALESCE(factura_archivada, FALSE) = FALSE
           AND (factura_error IS NULL OR factura_error = '')
           AND status IN ('completed','paid')
+          -- Clientes que facturan por DEPÓSITO global no se timbran por orden
+          -- (tarea 1229): se excluyen para que no queden como "pendiente".
+          AND NOT EXISTS (
+            SELECT 1 FROM users u
+             WHERE u.id = pobox_payments.user_id
+               AND COALESCE(u.factura_por_deposito, FALSE) = TRUE)
           -- Solo recientes: evita timbrar backlog viejo con fecha fiscal actual.
           AND COALESCE(paid_at, created_at) >= NOW() - INTERVAL '30 days'
         ORDER BY paid_at ASC NULLS LAST

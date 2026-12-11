@@ -281,6 +281,8 @@ import {
   getUserInvoices,
   getAllInvoices,
   cancelInvoice,
+  setClienteFacturaPorDeposito,
+  getClientesFacturaPorDeposito,
   getInvoiceCancellationStatus,
   respondInvoiceCancellation,
   downloadInvoicePdf,
@@ -2417,6 +2419,21 @@ app.get('/api/migrate/envio-sin-instrucciones', async (_req: Request, res: Respo
       ALTER TABLE users ADD COLUMN IF NOT EXISTS bloqueo_envio_set_at TIMESTAMP;
     `);
     res.json({ success: true, message: 'Migración aplicada: bloquear_envio_sin_instrucciones (+ set_by/set_at) en users' });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// Migración (tarea 1229): bandera "factura por depósito" por cliente — con ON, el
+// cliente se factura por su depósito global y no por cada orden (evita doble CFDI).
+app.get('/api/migrate/factura-por-deposito', async (_req: Request, res: Response) => {
+  try {
+    await pool.query(`
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS factura_por_deposito BOOLEAN NOT NULL DEFAULT FALSE;
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS factura_por_deposito_set_by INTEGER;
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS factura_por_deposito_set_at TIMESTAMP;
+    `);
+    res.json({ success: true, message: 'Migración aplicada: factura_por_deposito (+ set_by/set_at) en users' });
   } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
   }
@@ -6163,6 +6180,10 @@ app.get('/api/admin/invoices', authenticateToken, requireMinLevel(ROLES.DIRECTOR
 app.post('/api/admin/invoices/cancel', authenticateToken, requireMinLevel(ROLES.DIRECTOR), cancelInvoice);
 app.get('/api/admin/invoices/:invoiceId/cancellation-status', authenticateToken, requireMinLevel(ROLES.DIRECTOR), getInvoiceCancellationStatus);
 app.post('/api/admin/invoices/respond-cancellation', authenticateToken, requireMinLevel(ROLES.DIRECTOR), respondInvoiceCancellation);
+// Facturación por depósito (tarea 1229): marca a un cliente para que NO se le
+// timbre por orden (solo por su depósito global), evitando el doble CFDI.
+app.post('/api/admin/clientes/:userId/factura-por-deposito', authenticateToken, requireMinLevel(ROLES.DIRECTOR), setClienteFacturaPorDeposito);
+app.get('/api/admin/clientes/factura-por-deposito', authenticateToken, requireMinLevel(ROLES.DIRECTOR), getClientesFacturaPorDeposito);
 
 // Admin: Configuración de servicios por empresa (qué empresa cobra cada servicio)
 // Prefijos de referencia vigentes, para que el extractor del estado de cuenta

@@ -1294,3 +1294,57 @@ export const respondInvoiceCancellation = async (req: Request, res: Response): P
         res.status(500).json({ error: 'Error respondiendo cancelación' });
     }
 };
+
+// ============================================
+// FACTURACIÓN POR DEPÓSITO (tarea 1229)
+// ============================================
+// Marca/desmarca a un cliente para que facture por DEPÓSITO global y NO por cada
+// orden de pago. Con la bandera ON, la auto-factura por orden
+// (autoInvoicePoboxPayment) no se dispara y el barredor lo excluye: su CFDI se
+// emite por su depósito (factura manual del pago global). Evita el doble timbrado
+// depósito↔orden en clientes de crédito, que antes cancelaban a mano.
+export const setClienteFacturaPorDeposito = async (req: Request, res: Response): Promise<any> => {
+    try {
+        const userId = Number(req.params.userId || (req.body as any)?.userId);
+        const raw = (req.body as any)?.activar;
+        const activar = raw === true || String(raw).toLowerCase() === 'true';
+        if (!userId) return res.status(400).json({ error: 'userId requerido' });
+        const actor = Number((req as any).user?.userId || (req as any).user?.id) || null;
+        const r = await pool.query(
+            `UPDATE users
+                SET factura_por_deposito = $2,
+                    factura_por_deposito_set_by = $3,
+                    factura_por_deposito_set_at = NOW()
+              WHERE id = $1
+            RETURNING id, full_name, box_id, factura_por_deposito`,
+            [userId, activar, actor]
+        );
+        if (r.rows.length === 0) return res.status(404).json({ error: 'Cliente no encontrado' });
+        return res.json({
+            success: true,
+            cliente: r.rows[0],
+            message: activar
+                ? 'El cliente ahora factura por depósito: sus órdenes ya no generan CFDI automático.'
+                : 'El cliente vuelve a facturar por orden de pago.',
+        });
+    } catch (e: any) {
+        console.error('[setClienteFacturaPorDeposito]', e?.message);
+        return res.status(500).json({ error: 'No pude actualizar la bandera de facturación.' });
+    }
+};
+
+// Lista de clientes marcados para facturar por depósito (para el panel).
+export const getClientesFacturaPorDeposito = async (_req: Request, res: Response): Promise<any> => {
+    try {
+        const r = await pool.query(
+            `SELECT id, full_name, box_id, factura_por_deposito_set_at
+               FROM users
+              WHERE COALESCE(factura_por_deposito, FALSE) = TRUE
+              ORDER BY full_name`
+        );
+        return res.json({ success: true, clientes: r.rows });
+    } catch (e: any) {
+        console.error('[getClientesFacturaPorDeposito]', e?.message);
+        return res.status(500).json({ error: 'No pude listar los clientes.' });
+    }
+};
