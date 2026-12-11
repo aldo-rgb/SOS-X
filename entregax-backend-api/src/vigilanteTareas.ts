@@ -164,3 +164,27 @@ export async function notificarJuanSegura(taskId: number, titulo: string, motivo
     return { ok: false, error: e?.message || 'Error al notificar in-app' };
   }
 }
+
+/**
+ * Avisa a Juan Segura (in-app) que una tarea suya YA SE RESOLVIÓ y está lista
+ * para su confirmación. Se llama cuando el vigilante termina de procesar una
+ * tarea (nueva o retomada tras su respuesta).
+ */
+export async function notificarResueltaJuanSegura(taskId: number, titulo: string, resumen = 'Ya quedó resuelta, revísala y confírmala'): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const tituloCorto = String(titulo || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+    const { createCustomNotification } = await import('./notificationController');
+    await createCustomNotification(
+      JUAN_SEGURA_ID,
+      `✅ Tarea #${taskId} resuelta`,
+      `${tituloCorto}. ${resumen}.`,
+      'success',
+      'check-circle',
+      { screen: 'TaskDetail', task_id: taskId },
+      `/tarea/${taskId}`,
+    );
+    return { ok: true };
+  } catch (e: any) {
+    return { ok: false, error: e?.message || 'Error al notificar in-app' };
+  }
+}
