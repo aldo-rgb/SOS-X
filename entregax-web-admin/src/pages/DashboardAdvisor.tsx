@@ -3,7 +3,7 @@
 // 6 secciones: Dashboard, Clientes, Embarques, Comisiones, Herramientas, Tickets
 // ============================================
 
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { waPhone } from '../utils/waLink';
 import { useTranslation } from 'react-i18next';
 import {
@@ -616,6 +616,12 @@ export default function DashboardAdvisor() {
   const [shipmentStats, setShipmentStats] = useState<ShipmentStats | null>(null);
   const [shipmentsLoading, setShipmentsLoading] = useState(false);
   const [shipmentSearch, setShipmentSearch] = useState('');
+  // "Ultima respuesta gana": el buscador disparaba una peticion por tecla sin
+  // orden garantizado, asi que una busqueda vieja (mas amplia) pisaba a la nueva
+  // y "salian muchos que no corresponden" hasta refrescar (tarea 1239). Cada
+  // fetch toma un numero de secuencia y solo pinta si sigue siendo el ultimo.
+  const shipmentReqSeq = useRef(0);
+  const clientReqSeq = useRef(0);
   const [shipmentFilter, setShipmentFilter] = useState<string>('all');
   const [shipmentPage, setShipmentPage] = useState(0);
   const [shipmentClientId, setShipmentClientId] = useState<string>('all');
@@ -1170,22 +1176,26 @@ export default function DashboardAdvisor() {
   }, []);
 
   const fetchClients = useCallback(async () => {
+    const mySeq = ++clientReqSeq.current;
     try {
       setClientsLoading(true);
       const params: any = { page: clientPage + 1, limit: 25 };
       if (clientSearch) params.search = clientSearch;
       if (clientFilter !== 'all') params.status = clientFilter;
       const res = await api.get('/advisor/clients', { params });
+      // Descarta la respuesta si ya no es la ultima busqueda (tarea 1239).
+      if (mySeq !== clientReqSeq.current) return;
       setClients(res.data.clients);
       setClientsTotal(res.data.total);
     } catch (err: any) {
       console.error('Error loading clients:', err);
     } finally {
-      setClientsLoading(false);
+      if (mySeq === clientReqSeq.current) setClientsLoading(false);
     }
   }, [clientPage, clientSearch, clientFilter]);
 
   const fetchShipments = useCallback(async (overrideFilter?: string) => {
+    const mySeq = ++shipmentReqSeq.current;
     try {
       setShipmentsLoading(true);
       const params: any = { page: shipmentPage + 1, limit: 50 };
@@ -1197,13 +1207,16 @@ export default function DashboardAdvisor() {
       if (shipmentPaymentFilter !== 'all') params.payment = shipmentPaymentFilter;
       if (shipmentInstructionsFilter !== 'all') params.instructions = shipmentInstructionsFilter;
       const res = await api.get('/advisor/shipments', { params });
+      // Respuesta de una busqueda anterior que llego tarde: se descarta para que
+      // no pise a la actual (tarea 1239).
+      if (mySeq !== shipmentReqSeq.current) return;
       setShipments(res.data.shipments);
       setShipmentsTotal(res.data.total);
       setShipmentStats(res.data.stats);
     } catch (err) {
       console.error('Error loading shipments:', err);
     } finally {
-      setShipmentsLoading(false);
+      if (mySeq === shipmentReqSeq.current) setShipmentsLoading(false);
     }
   }, [shipmentPage, shipmentSearch, shipmentFilter, shipmentClientId, shipmentServiceType, shipmentPaymentFilter, shipmentInstructionsFilter]);
 
