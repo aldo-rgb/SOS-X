@@ -682,6 +682,7 @@ export const createAdvisorPaymentOrder = async (req: Request, res: Response): Pr
     // el cobro DOBLE: cualquier otra diferencia se respeta, porque el asesor
     // puede haber agregado cargos que el servidor no conoce.
     let totalFinal = Number(total_mxn);
+    const totalSubmitted = Number(total_mxn) || 0; // lo que mandó la pantalla, para la bitácora
     if (dhlIds.length > 0 && allPackageIds.length > 0) {
       const { corregirTotalDhlDuplicado } = await import('./orderService');
       const chk = await corregirTotalDhlDuplicado(pool, allPackageIds, totalFinal);
@@ -855,6 +856,21 @@ export const createAdvisorPaymentOrder = async (req: Request, res: Response): Pr
       notes || null, totalFinal,
       poboxPaymentId, paymentRef, serviceTypeForConfig,
     ]);
+
+    // Bitácora (tarea 1245): si el servidor reajustó el total que mandó la
+    // pantalla (flete que faltaba, cobro doble corregido, etc.), queda el rastro
+    // de quién generó la orden y de cuánto a cuánto cambió el total.
+    try {
+      const { registrarCambio } = await import('./bitacoraCambios');
+      await registrarCambio({
+        entidad: 'orden', ordenRef: paymentRef, campo: 'total',
+        valorAntes: totalSubmitted.toFixed(2), valorDespues: Number(totalFinal).toFixed(2),
+        actorId: aid, origen: 'orden-asesor',
+        motivo: Math.abs(totalFinal - totalSubmitted) >= 0.01
+          ? 'Total reajustado por el servidor al generar la orden'
+          : 'Orden generada',
+      });
+    } catch { /* la bitácora nunca tumba la creación de la orden */ }
 
     // ── 8. Get branch info ────────────────────────────────────────────────
     let branchInfo: any = { name: 'CEDIS Monterrey', address: 'Monterrey, N.L.', phone: '', business_hours: '' };
@@ -1040,6 +1056,15 @@ export const deleteAdvisorPaymentOrder = async (req: Request, res: Response): Pr
          WHERE transaction_id=$1 AND estatus_procesamiento='pending_payment'`,
         [paymentRef]
       ).catch(() => {});
+      // Bitácora (1245): queda el rastro de quién canceló la orden y cuándo.
+      try {
+        const { registrarCambio } = await import('./bitacoraCambios');
+        await registrarCambio({
+          entidad: 'orden', ordenRef: paymentRef, campo: 'estado_pago',
+          valorAntes: 'pendiente', valorDespues: 'cancelada',
+          actorId: aid, origen: 'cambio-estado', motivo: 'Orden cancelada',
+        });
+      } catch { /* no crítico */ }
     }
 
     return res.json({ ok: true });

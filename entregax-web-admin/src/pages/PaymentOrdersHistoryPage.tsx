@@ -30,7 +30,21 @@ import EditNoteIcon from '@mui/icons-material/EditNote';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import ExpandLessIcon from '@mui/icons-material/ExpandLess';
 import ScaleIcon from '@mui/icons-material/Scale';
+import HistoryIcon from '@mui/icons-material/History';
 import RecosteoAereoDialog from '../components/RecosteoAereoDialog';
+
+interface BitacoraMov {
+  fuente: string;
+  campo: string;
+  valor_antes: string | null;
+  valor_despues: string | null;
+  moneda: string | null;
+  actor_nombre: string | null;
+  origen: string | null;
+  motivo: string | null;
+  fecha: string;
+  guia_tracking: string | null;
+}
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3001';
 
@@ -219,6 +233,21 @@ export default function PaymentOrdersHistoryPage() {
   // viviendo en el panel de administración, como dice la nota de abajo.
   const [expandidas, setExpandidas] = useState<Set<string>>(new Set());
   const [detalles, setDetalles] = useState<Record<string, DetalleOrden>>({});
+  // Bitácora de cambios (tarea 1245): historial por orden.
+  const [bitacora, setBitacora] = useState<{ ref: string; loading: boolean; movimientos: BitacoraMov[]; fallo?: boolean } | null>(null);
+  const cargarBitacora = useCallback(async (ref: string) => {
+    setBitacora({ ref, loading: true, movimientos: [] });
+    try {
+      const res = await fetch(`${API_URL}/api/admin/bitacora?orden_ref=${encodeURIComponent(ref)}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) throw new Error(String(res.status));
+      const json = await res.json();
+      setBitacora({ ref, loading: false, movimientos: json.movimientos || [] });
+    } catch {
+      setBitacora({ ref, loading: false, movimientos: [], fallo: true });
+    }
+  }, [token]);
 
   const cargarDetalle = useCallback(async (r: OrderRow, rowKey: string) => {
     const fuente = FUENTE_DETALLE[r.source];
@@ -539,8 +568,15 @@ export default function PaymentOrdersHistoryPage() {
                           y el comprobante que subió el cliente. Antes esta
                           pantalla no los traía y había que ir a pedirlos. */}
                       <TableCell align="center">
-                        {(r.xpay_detail || r.comprobante_proveedor_url || r.factura_url || r.comprobante_cliente_url) ? (
+                        {(r.xpay_detail || r.comprobante_proveedor_url || r.factura_url || r.comprobante_cliente_url || r.reference || r.folio) ? (
                           <Stack direction="row" spacing={0} justifyContent="center">
+                            {(r.reference || r.folio) && (
+                              <Tooltip title="Bitácora de cambios">
+                                <IconButton size="small" onClick={() => cargarBitacora(String(r.reference || r.folio))}>
+                                  <HistoryIcon fontSize="small" />
+                                </IconButton>
+                              </Tooltip>
+                            )}
                             {r.xpay_detail && (
                               <Tooltip title="Ver detalles">
                                 <IconButton size="small" color="primary" onClick={() => setDetalle(r)}>
@@ -900,6 +936,64 @@ export default function PaymentOrdersHistoryPage() {
           <Button variant="contained" disabled={!motivo.trim() || guardandoMarca} onClick={marcarCorreccion}>
             {guardandoMarca ? 'Marcando…' : 'Marcar en corrección'}
           </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Bitácora de cambios de la orden (tarea 1245) */}
+      <Dialog open={!!bitacora} onClose={() => setBitacora(null)} maxWidth="md" fullWidth>
+        <DialogTitle sx={{ pb: 0.5 }}>
+          Bitácora de cambios
+          <Typography variant="caption" color="text.secondary" display="block" fontFamily="monospace">
+            {bitacora?.ref}
+          </Typography>
+        </DialogTitle>
+        <DialogContent dividers>
+          {bitacora?.loading ? (
+            <Box sx={{ textAlign: 'center', py: 3 }}><CircularProgress size={28} /></Box>
+          ) : bitacora?.fallo ? (
+            <Alert severity="error">No se pudo cargar la bitácora.</Alert>
+          ) : (bitacora?.movimientos.length === 0) ? (
+            <Typography color="text.secondary" variant="body2" sx={{ py: 1 }}>
+              Sin cambios registrados para esta orden. La bitácora registra los cambios de
+              aquí en adelante; los cargos y descuentos ya aplicados sí aparecen.
+            </Typography>
+          ) : (
+            <Table size="small">
+              <TableHead>
+                <TableRow>
+                  <TableCell>Fecha</TableCell>
+                  <TableCell>Cambio</TableCell>
+                  <TableCell>Antes</TableCell>
+                  <TableCell>Después</TableCell>
+                  <TableCell>Quién</TableCell>
+                  <TableCell>Detalle</TableCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {(bitacora?.movimientos || []).map((m, i) => (
+                  <TableRow key={i}>
+                    <TableCell><Typography variant="caption">{dateFmt(m.fecha)}</Typography></TableCell>
+                    <TableCell>
+                      <Chip size="small" label={m.campo}
+                        color={m.campo === 'descuento' ? 'success' : m.campo === 'cargo_extra' ? 'warning' : 'default'} />
+                      {m.guia_tracking && (
+                        <Typography variant="caption" display="block" fontFamily="monospace" color="text.secondary">
+                          {m.guia_tracking}
+                        </Typography>
+                      )}
+                    </TableCell>
+                    <TableCell><Typography variant="caption">{m.valor_antes ?? '—'}</Typography></TableCell>
+                    <TableCell><Typography variant="caption" fontWeight={700}>{m.valor_despues ?? '—'}</Typography></TableCell>
+                    <TableCell><Typography variant="caption">{m.actor_nombre || '—'}</Typography></TableCell>
+                    <TableCell><Typography variant="caption" color="text.secondary">{m.motivo || m.origen || ''}</Typography></TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setBitacora(null)}>Cerrar</Button>
         </DialogActions>
       </Dialog>
 

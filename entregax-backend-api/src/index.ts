@@ -191,6 +191,7 @@ import {
   subirConstanciaDeRazonSocialDeCliente,
 } from './fiscalConstanciaController';
 import { listarCobroExcepciones, resolverCobroExcepcion } from './cobroExcepciones';
+import { consultarBitacora } from './bitacoraCambios';
 import {
   createPaymentOrder,
   capturePaymentOrder,
@@ -2881,6 +2882,9 @@ app.get('/api/legacy/clients/:boxId/external', authenticateToken, requireRole(RO
 // Excepciones de cobro (tareas 1242/1243): consulta y resolución. Gerencia/Dirección.
 app.get('/api/admin/cobro-excepciones', authenticateToken, requireMinLevel(ROLES.ADMIN), listarCobroExcepciones);
 app.patch('/api/admin/cobro-excepciones/:id', authenticateToken, requireMinLevel(ROLES.ADMIN), resolverCobroExcepcion);
+
+// Bitácora de cambios por orden/guía (tarea 1245). CS+ (misma audiencia que el historial de órdenes).
+app.get('/api/admin/bitacora', authenticateToken, requireMinLevel(ROLES.CUSTOMER_SERVICE), consultarBitacora);
 app.get('/api/legacy/ine-proxy', authenticateToken, proxyIneImage);
 app.get('/api/legacy/quotes/pendings', authenticateToken, requireRole(ROLES.SUPER_ADMIN, ROLES.BRANCH_MANAGER, ROLES.ADMIN, ROLES.DIRECTOR, ROLES.WAREHOUSE_OPS, ROLES.CUSTOMER_SERVICE), getLegacyQuotesPendings);
 app.get('/api/legacy/quotes/pendings/:boxId', authenticateToken, requireRole(ROLES.SUPER_ADMIN, ROLES.BRANCH_MANAGER, ROLES.ADMIN, ROLES.DIRECTOR, ROLES.WAREHOUSE_OPS, ROLES.CUSTOMER_SERVICE), getLegacyQuotesPendings);
