@@ -160,7 +160,11 @@ const normalizeBarcode = (raw: string): string => {
     v = v.replace(/track-/gi, 'track/');
   }
 
-  const urlMatch = v.match(/(?:track|t)[/-]([A-Z0-9-]+)/i);
+  // "track|t" anclado a inicio de cadena, "/" o "." para que sea un segmento de
+  // URL real y no una letra en medio de la guia: sin el ancla, una guia que
+  // terminara en "t-NNN" (p.ej. CN-WOvT-007) se truncaba al numero de caja
+  // (mismo bug de la tarea 1203 en PaqueteriaHandoffScreen).
+  const urlMatch = v.match(/(?:^|[/.])(?:track|t)[/-]([A-Z0-9-]+)/i);
   if (urlMatch) v = urlMatch[1];
 
   v = v.toUpperCase().trim();
