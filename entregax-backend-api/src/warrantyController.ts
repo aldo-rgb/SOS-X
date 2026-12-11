@@ -151,12 +151,21 @@ export const createWarranty = async (req: AuthRequest, res: Response): Promise<v
             invoiceImageUrl 
         } = req.body;
         
-        const advisorId = req.user?.userId;
-        
         if (!userId || !invoiceValueUsd) {
             res.status(400).json({ error: 'Faltan datos requeridos' });
             return;
         }
+
+        // El asesor de la póliza es el del CLIENTE (quien gana la comisión GEX),
+        // no quien la captura: cuando la creaba un admin/mostrador/cliente, el
+        // advisor_id quedaba mal o NULL y la comisión GEX nunca se generaba
+        // (29 pólizas sin comisión, tarea 1237). Se toma el asesor del cliente,
+        // con el mismo criterio que usa el motor de comisiones.
+        const advResolveRes = await pool.query(
+            'SELECT COALESCE(advisor_id, referred_by_id) AS advisor_id FROM users WHERE id = $1',
+            [userId]
+        );
+        const advisorId = advResolveRes.rows[0]?.advisor_id || null;
         
         // Obtener tipo de cambio de la configuración por servicio (GEX)
         const fxConfigRes = await pool.query(
@@ -617,9 +626,12 @@ export const createWarrantyByUser = async (req: AuthRequest, res: Response): Pro
             }
         }
         
-        // Obtener el advisor del usuario (referred_by_id)
-        const userRes = await pool.query('SELECT referred_by_id FROM users WHERE id = $1', [userId]);
-        const advisorId = userRes.rows[0]?.referred_by_id || null;
+        // El asesor de la póliza es el del CLIENTE: asignación moderna (advisor_id)
+        // o, si no, quien lo refirió (referred_by_id). Antes solo leía
+        // referred_by_id, así que las cuentas con asesor por advisor_id nacían sin
+        // asesor y su comisión GEX nunca se generaba (tarea 1237).
+        const userRes = await pool.query('SELECT COALESCE(advisor_id, referred_by_id) AS advisor_id FROM users WHERE id = $1', [userId]);
+        const advisorId = userRes.rows[0]?.advisor_id || null;
         
         // Obtener tipo de cambio de la configuración por servicio (GEX) - mismo que quoteWarranty
         const fxConfigRes = await pool.query(
