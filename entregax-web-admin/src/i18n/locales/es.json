@@ -802,6 +802,7 @@
       "instructions": "Direcciones",
       "suppliers": "Costeo Proveedores",
       "commissions": "Comisiones",
+      "cobroExcepciones": "Excepciones de Cobro",
       "reports": "Reportes",
       "verifications": "Verificaciones KYC",
       "consolidations": "Gestión LCL - LOGS",

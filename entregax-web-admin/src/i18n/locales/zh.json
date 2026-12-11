@@ -717,6 +717,7 @@
       "instructions": "地址",
       "suppliers": "供应商付款",
       "commissions": "佣金",
+      "cobroExcepciones": "收费异常",
       "reports": "报告",
       "verifications": "KYC验证",
       "consolidations": "拼柜",
