@@ -135,33 +135,32 @@ export async function preguntasEsperando(): Promise<Array<{ task_id: number; pre
 }
 
 /**
- * Avisa a Juan Segura por WhatsApp que tiene algo pendiente de su respuesta en una
- * tarea, reusando la plantilla de tarea asignada (lleva botón que abre la tarea).
- * Marca notified_at para no repetir el aviso de la misma pregunta.
+ * Avisa a Juan Segura, POR AHORA solo con notificación IN-APP (la campana), que
+ * tiene algo pendiente de su respuesta en una tarea. La notificación lleva a la
+ * tarea. Marca notified_at para no repetir el aviso de la misma pregunta.
+ *
+ * (El aviso por WhatsApp quedó para después, por decisión de Aldo: por ahora solo
+ * notificaciones de la app.)
  */
 export async function notificarJuanSegura(taskId: number, titulo: string, motivo = 'Tienes una pregunta por responder'): Promise<{ ok: boolean; error?: string }> {
   try {
     await ensureVigilanteTable();
-    const u = await pool.query('SELECT phone, full_name FROM users WHERE id = $1', [JUAN_SEGURA_ID]);
-    const phone = u.rows[0]?.phone;
-    if (!phone) return { ok: false, error: 'Juan Segura no tiene teléfono registrado' };
-    const nombre = (u.rows[0]?.full_name || 'Juan').split(' ')[0] || 'Juan';
-    const { sendTareaAsignada } = await import('./whatsappService');
-    const tituloMsg = `${motivo}: ${String(titulo || '').replace(/\s+/g, ' ').trim()}`.slice(0, 120);
-    await sendTareaAsignada(
-      phone,
-      nombre,
-      tituloMsg,
-      'Vigilante EntregaX',
-      'lo antes posible',
-      taskId,
-      'fuego',
+    const tituloCorto = String(titulo || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+    const { createCustomNotification } = await import('./notificationController');
+    await createCustomNotification(
+      JUAN_SEGURA_ID,
+      `❓ Tarea #${taskId} espera tu respuesta`,
+      `${motivo}: ${tituloCorto}. El vigilante seguirá con la tarea en cuanto respondas aquí.`,
+      'info',
+      'help-circle',
+      { screen: 'TaskDetail', task_id: taskId },
+      `/tarea/${taskId}`,
     );
     await pool.query(
       `UPDATE vigilante_pendientes SET notified_at = NOW()
         WHERE task_id = $1 AND notified_at IS NULL`, [taskId]);
     return { ok: true };
   } catch (e: any) {
-    return { ok: false, error: e?.message || 'Error al notificar por WhatsApp' };
+    return { ok: false, error: e?.message || 'Error al notificar in-app' };
   }
 }
