@@ -209,7 +209,29 @@ export function nombreReceptorSAT(nombre: string | null | undefined): string {
     // régimen, tipo "S.A. DE C.V."— se devuelve el original. Mejor que Facturama
     // rechace un nombre visible a mandar el receptor vacío o partido a la mitad.
     const letras = limpio.replace(/[^\p{L}\p{N}]/gu, '');
-    return letras.length >= 3 ? limpio : original;
+    const resultado = letras.length >= 3 ? limpio : original;
+    return normalizarNombreSAT(resultado);
+}
+
+/**
+ * El SAT guarda el nombre en MAYÚSCULAS y sin acentos (á→A, é→E…), pero conserva
+ * la Ñ. Quien captura sus datos fiscales lo escribe como en su papelería
+ * ("Edgar Omar Figueroa Gómez") y Facturama rechaza el timbrado con "El campo
+ * Nombre del receptor debe pertenecer al nombre asociado al RFC" (TKT-2026-4215:
+ * un RFC que ya había facturado en mayúsculas sin acentos dejó de poder hacerlo
+ * cuando el perfil quedó con acentos y minúsculas). Se normaliza aquí, en el
+ * embudo, sin tocar lo que el cliente tiene guardado. No aplica al genérico
+ * XAXX, que va con "PÚBLICO EN GENERAL" por otro lado.
+ */
+function normalizarNombreSAT(nombre: string): string {
+    return String(nombre || '')
+        // Proteger la Ñ/ñ del borrado de acentos (la Ñ sí es válida en el SAT).
+        .replace(/ñ/g, '\u0001').replace(/Ñ/g, '\u0002')
+        .normalize('NFD').replace(/[̀-ͯ]/g, '')
+        .replace(/\u0001/g, 'Ñ').replace(/\u0002/g, 'Ñ')
+        .toUpperCase()
+        .replace(/\s+/g, ' ')
+        .trim();
 }
 
 /**
