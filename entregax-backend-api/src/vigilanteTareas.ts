@@ -1,0 +1,167 @@
+// Vigilante de tareas urgentes e importantes de Juan Segura (admin).
+//
+// Qué hace: da el soporte de datos para que el agente recurrente (rutina en la
+// nube) procese automáticamente las tareas urgentes+importantes (eisenhower
+// 'fuego') que crea Juan Segura, le pregunte EN la tarea cuando tenga una duda,
+// le avise por WhatsApp que hay algo pendiente de su respuesta, y retome la tarea
+// en cuanto él conteste.
+//
+// Este módulo NO decide ni cambia nada del negocio: solo detecta qué tareas hay
+// que procesar o retomar, registra las preguntas pendientes y manda el aviso.
+// El procesamiento lo hace el agente (Claude), con las mismas reglas de siempre
+// (arregla y sube; las dudas de dinero/proceso se preguntan).
+
+import { pool } from './db';
+
+// Juan Segura, admin que solicita las tareas (confirmado por Aldo, 11-dic-2026).
+export const JUAN_SEGURA_ID = 62;
+// El teléfono NO se hardcodea (es dato personal): se lee de users al momento de avisar.
+// El autor con el que Claude/Cajito comenta en las tareas.
+export const CLAUDE_AUTHOR_ID = 3;
+// Tableros de desarrollo / error de sistema donde viven las tareas que se procesan.
+export const BOARDS_VIGILADOS = [4, 30];
+
+export async function ensureVigilanteTable(): Promise<void> {
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS vigilante_pendientes (
+      id                   SERIAL PRIMARY KEY,
+      task_id              INTEGER NOT NULL,
+      pregunta_comment_id  INTEGER,
+      pregunta_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      notified_at          TIMESTAMPTZ,
+      answered_at          TIMESTAMPTZ,
+      resumed_at           TIMESTAMPTZ,
+      UNIQUE (task_id, pregunta_comment_id)
+    )`);
+  await pool.query(`CREATE INDEX IF NOT EXISTS idx_vigilante_task ON vigilante_pendientes (task_id)`);
+}
+
+export interface TareaVigilada {
+  id: number;
+  title: string;
+  eisenhower: string | null;
+  board_id: number | null;
+  created_at: string;
+}
+
+/**
+ * Tareas NUEVAS de Juan Segura por procesar: urgentes+importantes (fuego), de los
+ * tableros vigilados, que siguen abiertas y que Claude (autor 3) aún no ha tocado
+ * (sin ningún comentario suyo). Se acota a las creadas en los últimos `dias` para
+ * no procesar historia vieja en el primer arranque.
+ */
+export async function tareasNuevasDeJS(dias = 7, limit = 20): Promise<TareaVigilada[]> {
+  await ensureVigilanteTable();
+  const r = await pool.query(
+    `SELECT t.id, t.title, t.eisenhower, t.board_id, t.created_at
+       FROM tasks t
+      WHERE t.eisenhower = 'fuego'
+        AND t.created_by = $1
+        AND t.board_id = ANY($2::int[])
+        AND t.status NOT IN ('completed','cancelled','awaiting_confirmation')
+        AND t.created_at > NOW() - ($3 || ' days')::interval
+        -- Excluir los reportes AUTOMÁTICOS de retraso de ticket: no son una
+        -- solicitud de desarrollo de Juan Segura, los genera el sistema y los
+        -- atiende Servicio a Cliente.
+        AND t.title NOT ILIKE 'Retraso %'
+        AND COALESCE(t.description,'') NOT ILIKE '%Reporte de retraso%'
+        AND NOT EXISTS (
+          SELECT 1 FROM task_comments c WHERE c.task_id = t.id AND c.author_id = $4
+        )
+      ORDER BY t.created_at ASC
+      LIMIT $5`,
+    [JUAN_SEGURA_ID, BOARDS_VIGILADOS, String(dias), CLAUDE_AUTHOR_ID, limit]);
+  return r.rows;
+}
+
+/** Registra que Claude dejó una pregunta pendiente en una tarea. */
+export async function registrarPregunta(taskId: number, preguntaCommentId: number | null): Promise<void> {
+  await ensureVigilanteTable();
+  await pool.query(
+    `INSERT INTO vigilante_pendientes (task_id, pregunta_comment_id, pregunta_at)
+     VALUES ($1, $2, NOW())
+     ON CONFLICT (task_id, pregunta_comment_id) DO NOTHING`,
+    [taskId, preguntaCommentId]);
+}
+
+/**
+ * Tareas donde Claude dejó una pregunta y Juan Segura YA respondió (comentó
+ * después de la pregunta) y aún no se han retomado. Marca answered_at y las
+ * devuelve para que el agente las continúe.
+ */
+export async function tareasConRespuestaDeJS(): Promise<Array<{ task_id: number; pendiente_id: number; respuesta: string | null }>> {
+  await ensureVigilanteTable();
+  const r = await pool.query(
+    `SELECT vp.id AS pendiente_id, vp.task_id,
+            (SELECT c.body FROM task_comments c
+              WHERE c.task_id = vp.task_id AND c.author_id = $1 AND c.created_at > vp.pregunta_at
+              ORDER BY c.created_at DESC LIMIT 1) AS respuesta
+       FROM vigilante_pendientes vp
+      WHERE vp.resumed_at IS NULL
+        AND EXISTS (
+          SELECT 1 FROM task_comments c
+           WHERE c.task_id = vp.task_id AND c.author_id = $1 AND c.created_at > vp.pregunta_at
+        )
+      ORDER BY vp.pregunta_at ASC`,
+    [JUAN_SEGURA_ID]);
+  // Marcar answered_at (una vez) para las que acaban de contestarse.
+  const ids = r.rows.map((x: any) => x.pendiente_id);
+  if (ids.length) {
+    await pool.query(`UPDATE vigilante_pendientes SET answered_at = COALESCE(answered_at, NOW()) WHERE id = ANY($1::int[])`, [ids]);
+  }
+  return r.rows;
+}
+
+/** Marca una pregunta pendiente como ya retomada por el agente. */
+export async function marcarRetomada(taskId: number): Promise<void> {
+  await ensureVigilanteTable();
+  await pool.query(
+    `UPDATE vigilante_pendientes SET resumed_at = NOW() WHERE task_id = $1 AND resumed_at IS NULL`, [taskId]);
+}
+
+/** Preguntas aún sin responder (para el reporte del vigilante). */
+export async function preguntasEsperando(): Promise<Array<{ task_id: number; pregunta_at: string; notified_at: string | null }>> {
+  await ensureVigilanteTable();
+  const r = await pool.query(
+    `SELECT vp.task_id, vp.pregunta_at, vp.notified_at
+       FROM vigilante_pendientes vp
+      WHERE vp.answered_at IS NULL AND vp.resumed_at IS NULL
+        AND NOT EXISTS (
+          SELECT 1 FROM task_comments c
+           WHERE c.task_id = vp.task_id AND c.author_id = $1 AND c.created_at > vp.pregunta_at)
+      ORDER BY vp.pregunta_at ASC`,
+    [JUAN_SEGURA_ID]);
+  return r.rows;
+}
+
+/**
+ * Avisa a Juan Segura por WhatsApp que tiene algo pendiente de su respuesta en una
+ * tarea, reusando la plantilla de tarea asignada (lleva botón que abre la tarea).
+ * Marca notified_at para no repetir el aviso de la misma pregunta.
+ */
+export async function notificarJuanSegura(taskId: number, titulo: string, motivo = 'Tienes una pregunta por responder'): Promise<{ ok: boolean; error?: string }> {
+  try {
+    await ensureVigilanteTable();
+    const u = await pool.query('SELECT phone, full_name FROM users WHERE id = $1', [JUAN_SEGURA_ID]);
+    const phone = u.rows[0]?.phone;
+    if (!phone) return { ok: false, error: 'Juan Segura no tiene teléfono registrado' };
+    const nombre = (u.rows[0]?.full_name || 'Juan').split(' ')[0] || 'Juan';
+    const { sendTareaAsignada } = await import('./whatsappService');
+    const tituloMsg = `${motivo}: ${String(titulo || '').replace(/\s+/g, ' ').trim()}`.slice(0, 120);
+    await sendTareaAsignada(
+      phone,
+      nombre,
+      tituloMsg,
+      'Vigilante EntregaX',
+      'lo antes posible',
+      taskId,
+      'fuego',
+    );
+    await pool.query(
+      `UPDATE vigilante_pendientes SET notified_at = NOW()
+        WHERE task_id = $1 AND notified_at IS NULL`, [taskId]);
+    return { ok: true };
+  } catch (e: any) {
+    return { ok: false, error: e?.message || 'Error al notificar por WhatsApp' };
+  }
+}
