@@ -713,10 +713,15 @@ export const createShipment = async (req: Request, res: Response): Promise<void>
                         'paquete_express': 'Paquete Express',
                     };
                     const SERVICE_CONFIG_KEY: Record<string, string> = {
-                        'POBOX_USA': 'usa', 'AIR': 'air', 'MARITIME': 'maritime', 'CHINA_AIR': 'air',
+                        'POBOX_USA': 'usa_pobox', 'AIR': 'air', 'MARITIME': 'maritime', 'CHINA_AIR': 'air',
                     };
-                    const configKey = SERVICE_CONFIG_KEY[serviceType] || 'usa';
-                    const carrierId = carrierConfig[configKey];
+                    // La paqueteria de PO Box vive bajo la llave 'usa_pobox' (228
+                    // direcciones); unas viejas la tienen bajo 'usa' (56). Antes se
+                    // leia solo 'usa', asi que la mayoria no tomaba su paqueteria y
+                    // caia al local gratis en MTY (tarea 1236). Se lee la llave
+                    // correcta con respaldo a la vieja.
+                    const configKey = SERVICE_CONFIG_KEY[serviceType] || 'usa_pobox';
+                    const carrierId = carrierConfig[configKey] ?? carrierConfig['usa'];
                     if (carrierId) {
                         autoAssignedCarrier = CARRIER_NAMES[carrierId] || carrierId;
                     }
@@ -727,7 +732,7 @@ export const createShipment = async (req: Request, res: Response): Promise<void>
                 // 🚚 AUTO-COTIZAR con Paquete Express si la paquetería asignada es paquete_express
                 // PERO: si el operador ya seleccionó una tarifa en el wizard (skydropxQuote),
                 // respetar su elección y NO sobrescribir el costo nacional.
-                if (!operatorSelectedRate && carrierConfig && (carrierConfig['usa'] === 'paquete_express' || autoAssignedCarrier === 'Paquete Express')) {
+                if (!operatorSelectedRate && carrierConfig && (carrierConfig['usa_pobox'] === 'paquete_express' || carrierConfig['usa'] === 'paquete_express' || autoAssignedCarrier === 'Paquete Express')) {
                     const destZip = addressCheck.rows[0].zip_code;
                     if (destZip) {
                         try {

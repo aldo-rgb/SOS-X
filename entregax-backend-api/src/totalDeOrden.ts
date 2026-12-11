@@ -319,6 +319,8 @@ export async function fleteLocalDeLaOrden(db: Db, packageIds: number[]): Promise
     const r = await db.query(
       `SELECT p.id,
               LOWER(COALESCE(NULLIF(p.national_carrier, ''), '')) AS carrier,
+              p.service_type::text AS service_type,
+              UPPER(COALESCE(p.tracking_internal, '')) AS trk,
               -- REPACK es UNA caja fisica: total_boxes ahi cuenta las guias
               -- consolidadas, no las cajas.
               CASE WHEN UPPER(COALESCE(p.tracking_internal, '')) LIKE 'US-REPACK-%'
@@ -348,23 +350,64 @@ export async function fleteLocalDeLaOrden(db: Db, packageIds: number[]): Promise
     // escribia y se borraba en el mismo request (tarea 1219). Un $0 EXPLICITO
     // (carrier gratis con price_per_package=0) si se procesa: por eso se distingue
     // NULL de 0.
+    // 🇲🇽 Guard PO Box MTY (tarea 1236): una guia PO Box normal entregada en la
+    // zona metro de MTY cobra el flete local de entregax_pobox ($99/caja, gratis
+    // desde 3). Pero muchas quedaban con el carrier local GRATIS ('local' /
+    // 'EntregaX Local MTY'), que no tiene tarifa, y salian en $0 (174 guias en 30
+    // dias). La raiz: al auto-asignar se leia carrier_config['usa'] cuando la
+    // llave real es 'usa_pobox', asi que no tomaba entregax_pobox y caia al local
+    // gratis. Ese carrier local gratis SOLO es valido en zona MTY, asi que una PO
+    // Box con ese carrier ES una entrega metro MTY: se reclasifica a
+    // entregax_pobox para cobrar. El Kit de Bienvenida (USK-) si va gratis y se
+    // excluye.
+    let poboxPer = 99, poboxFree = 3;
+    try {
+      const pr = await db.query(
+        `SELECT price_per_package, free_from_qty FROM carrier_service_options
+          WHERE carrier_key = 'entregax_pobox' AND is_active = TRUE LIMIT 1`);
+      if (pr.rows[0]) {
+        poboxPer = Number(pr.rows[0].price_per_package) || 99;
+        poboxFree = Number(pr.rows[0].free_from_qty) || 3;
+      }
+    } catch { /* usa el piso 99/3 */ }
+
+    const esLocalGratisMty = (carrier: string): boolean => {
+      const n = String(carrier || '').replace(/[ _]/g, '');
+      return n === 'local' || n === 'entregaxlocalmty';
+    };
+
+    type Fila = { id: number; cajas: number; carrier: string; por: number | null; gratis: number };
+    const filas: Fila[] = r.rows.map((f: any) => {
+      const cajas = Number(f.cajas) || 1;
+      const forzarPobox = String(f.service_type) === 'POBOX_USA'
+        && esLocalGratisMty(f.carrier)
+        && !String(f.trk || '').startsWith('USK-');
+      if (forzarPobox) {
+        return { id: Number(f.id), cajas, carrier: 'entregaxpobox', por: poboxPer, gratis: poboxFree };
+      }
+      return {
+        id: Number(f.id), cajas, carrier: String(f.carrier || ''),
+        por: f.por_caja == null ? null : Number(f.por_caja),
+        gratis: Number(f.gratis_desde) || 0,
+      };
+    });
+
+    // El umbral "gratis desde N" se mide por la suma de cajas de ESA paqueteria
+    // en la orden; las reclasificadas cuentan bajo entregax_pobox.
     const cajasPorCarrier = new Map<string, number>();
-    for (const f of r.rows) {
-      if (f.por_caja == null || !(Number(f.por_caja) >= 0) || !f.carrier) continue;
-      cajasPorCarrier.set(f.carrier, (cajasPorCarrier.get(f.carrier) || 0) + (Number(f.cajas) || 1));
+    for (const f of filas) {
+      if (f.por == null || !(f.por >= 0) || !f.carrier) continue;
+      cajasPorCarrier.set(f.carrier, (cajasPorCarrier.get(f.carrier) || 0) + f.cajas);
     }
 
     const porGuia = new Map<number, number>();
     let total = 0;
-    for (const f of r.rows) {
-      if (f.por_caja == null || !f.carrier) continue;
-      const porCaja = Number(f.por_caja);
-      if (!(porCaja >= 0)) continue;
-      const gratisDesde = Number(f.gratis_desde) || 0;
+    for (const f of filas) {
+      if (f.por == null || !(f.por >= 0) || !f.carrier) continue;
       const cajasDeLaOrden = cajasPorCarrier.get(f.carrier) || 0;
-      const gratis = gratisDesde > 0 && cajasDeLaOrden >= gratisDesde;
-      const importe = gratis ? 0 : Math.round(porCaja * (Number(f.cajas) || 1) * 100) / 100;
-      porGuia.set(Number(f.id), importe);
+      const gratis = f.gratis > 0 && cajasDeLaOrden >= f.gratis;
+      const importe = gratis ? 0 : Math.round(f.por * f.cajas * 100) / 100;
+      porGuia.set(f.id, importe);
       total += importe;
     }
     return { total: Math.round(total * 100) / 100, porGuia };
