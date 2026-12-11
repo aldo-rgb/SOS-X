@@ -193,6 +193,7 @@ import {
 import { listarCobroExcepciones, resolverCobroExcepcion } from './cobroExcepciones';
 import { consultarBitacora } from './bitacoraCambios';
 import { listarReglasCobro, historialReglaCobro, actualizarReglaCobro } from './reglasCobro';
+import { resumenImpactoErrores, reaperturasPorFamilia, ensureErrorColumns } from './erroresSistema';
 import {
   createPaymentOrder,
   capturePaymentOrder,
@@ -15597,6 +15598,9 @@ app.get('/api/tasks/search', authenticateToken, tasksSearch);
 // OJO: las rutas literales van ANTES de '/api/tasks/:id', si no Express las
 // captura como si "schedules" fuera un id y el handler recibe NaN.
 app.get('/api/tasks/schedules', authenticateToken, tasksListSchedules);
+// Error de Sistema: resumen mensual de impacto (1248) y reaperturas (1246). Literales, van antes de /:id.
+app.get('/api/tasks/error-sistema/resumen', authenticateToken, resumenImpactoErrores);
+app.get('/api/tasks/error-sistema/reaperturas', authenticateToken, reaperturasPorFamilia);
 app.get('/api/tasks', authenticateToken, tasksList);
 app.post('/api/tasks', authenticateToken, tasksCreate);
 app.get('/api/tasks/:id', authenticateToken, tasksGet);
@@ -18819,4 +18823,6 @@ httpServer.listen(PORT, '0.0.0.0', () => {
 
   // Iniciar tareas programadas
   initCronJobs();
+  // Asegurar columnas de impacto/familia/verificación en tasks (tareas 1248/1246).
+  ensureErrorColumns().catch((e) => console.warn('[startup] ensureErrorColumns:', e?.message));
 });

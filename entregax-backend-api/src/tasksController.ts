@@ -1599,6 +1599,13 @@ export const updateTask = async (req: Request, res: Response): Promise<any> => {
     if (b.linked_id !== undefined) set('linked_id', b.linked_id || null);
     if (b.section_id !== undefined) set('section_id', b.section_id ? parseInt(String(b.section_id)) : null);
     if (b.priority !== undefined) set('priority', parseInt(String(b.priority)) || 0);
+    // Error de Sistema: impacto en pesos / familia / verificación (tareas 1248 y 1246).
+    if (b.impacto_mxn !== undefined) set('impacto_mxn', (b.impacto_mxn === null || b.impacto_mxn === '') ? null : Number(b.impacto_mxn));
+    if (b.impacto_tipo !== undefined) set('impacto_tipo', ['no_cobrado', 'cobrado_de_mas', 'en_riesgo'].includes(b.impacto_tipo) ? b.impacto_tipo : null);
+    if (b.impacto_guias !== undefined) set('impacto_guias', (b.impacto_guias === null || b.impacto_guias === '') ? null : (parseInt(String(b.impacto_guias)) || null));
+    if (b.familia_error !== undefined) set('familia_error', b.familia_error ? String(b.familia_error).trim() : null);
+    if (b.verificacion !== undefined) set('verificacion', b.verificacion ? String(b.verificacion) : null);
+    if (b.verificacion_ref !== undefined) set('verificacion_ref', b.verificacion_ref ? String(b.verificacion_ref).trim() : null);
 
     // Cambiar de categoría (tablero). board_id falsy → "Sin categoría" = Tareas
     // Personales. Al mover, se ubica en la 1a columna del tablero destino y se
