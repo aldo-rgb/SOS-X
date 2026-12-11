@@ -58,6 +58,7 @@ import MonetizationOnIcon from '@mui/icons-material/MonetizationOn';
 import ReceiptLongIcon from '@mui/icons-material/ReceiptLong';
 import ReportProblemIcon from '@mui/icons-material/ReportProblem';
 import ManageSearchIcon from '@mui/icons-material/ManageSearch';
+import MenuBookIcon from '@mui/icons-material/MenuBook';
 // PaymentsIcon removido - Pago Proveedores ahora en Paneles > Admin
 import LoginPage from './pages/LoginPage';
 import ResetPasswordPage from './pages/ResetPasswordPage';
@@ -105,6 +106,7 @@ import WarehouseHubPage from './pages/WarehouseHubPage';
 import AccountingHubPage from './pages/AccountingHubPage';
 import CobroExcepcionesPage from './pages/CobroExcepcionesPage';
 import PaymentOrdersHistoryPage from './pages/PaymentOrdersHistoryPage';
+import ReglasCobroPage from './pages/ReglasCobroPage';
 import SecurityIcon from '@mui/icons-material/Security';
 import NotificationsIcon from '@mui/icons-material/Notifications';
 import DescriptionIcon from '@mui/icons-material/Description';
@@ -251,6 +253,7 @@ const menuItemsConfig: Array<{
       { key: 'cobranza', icon: <ReceiptLongIcon /> },         // Dashboard de Cobranza
     ]
   },
+  { key: 'reglasCobro', icon: <MenuBookIcon /> }, // Reglas de cobro (1247)
   { key: 'ordenesHistorial', icon: <ManageSearchIcon /> }, // Consulta de órdenes/cotizaciones (1241)
   { key: 'cobroExcepciones', icon: <ReportProblemIcon /> }, // Excepciones de cobro (1242)
   { key: 'commissions', icon: <MonetizationOnIcon /> },
@@ -853,22 +856,22 @@ function App() {
       
       // admin: Dashboard, Reportes Ventas, Usuarios, Herramientas (incluye Contabilidad/Tesoreria), Caja, Comisiones, Permisos
       if (role === 'admin') {
-        return ['dashboard', 'salesReport', 'clients', 'tasks', 'panels', 'cajaChicaGroup', 'commissions', 'permissions', 'cobroExcepciones', 'ordenesHistorial'].includes(item.key);
+        return ['dashboard', 'salesReport', 'clients', 'tasks', 'panels', 'cajaChicaGroup', 'commissions', 'permissions', 'cobroExcepciones', 'ordenesHistorial', 'reglasCobro'].includes(item.key);
       }
 
       // director: Dashboard, Herramientas (incluye Contabilidad/Tesorería), Caja CC, Comisiones, Empresas (solo Banco/Syncfy)
       if (role === 'director') {
-        return ['dashboard', 'tasks', 'panels', 'cajaChicaGroup', 'commissions', 'fiscal', 'cobroExcepciones', 'ordenesHistorial'].includes(item.key);
+        return ['dashboard', 'tasks', 'panels', 'cajaChicaGroup', 'commissions', 'fiscal', 'cobroExcepciones', 'ordenesHistorial', 'reglasCobro'].includes(item.key);
       }
 
       // finanzas: Dashboard, Herramientas (incluye Contabilidad/Tesorería), Caja CC
       if (role === 'finanzas') {
-        return ['dashboard', 'panels', 'cajaChicaGroup', 'cobroExcepciones', 'ordenesHistorial'].includes(item.key);
+        return ['dashboard', 'panels', 'cajaChicaGroup', 'cobroExcepciones', 'ordenesHistorial', 'reglasCobro'].includes(item.key);
       }
 
       // accountant (contador): Dashboard + Herramientas + Empresas (solo columna Syncfy)
       if (role === 'accountant' || role === 'contador') {
-        return ['dashboard', 'panels', 'fiscal', 'cobroExcepciones', 'ordenesHistorial'].includes(item.key);
+        return ['dashboard', 'panels', 'fiscal', 'cobroExcepciones', 'ordenesHistorial', 'reglasCobro'].includes(item.key);
       }
 
       // abogado: Dashboard + Herramientas + Documentos Legales
@@ -884,6 +887,8 @@ function App() {
       // asesor con permisos de panel, así que a nadie más le cambia nada.
       if (role === 'advisor' || role === 'sub_advisor') {
         if (item.key === 'dashboard') return true;
+        // Reglas de cobro: consultable por asesores (tarea 1247).
+        if (item.key === 'reglasCobro') return true;
         return item.key === 'panels' && (item.subItems || []).some(sub => hasPermissionInCategory(sub.key));
       }
 
@@ -2131,6 +2136,7 @@ function App() {
           setCajaChicaExpanded(true);
         }
         return null;
+      case 'reglasCobro': return <ReglasCobroPage />; // Reglas de cobro (1247)
       case 'ordenesHistorial': return <PaymentOrdersHistoryPage />; // Consulta de órdenes/cotizaciones (1241)
       case 'cobroExcepciones': return <CobroExcepcionesPage />; // Excepciones de cobro (1242)
       case 'commissions': return <CommissionsPage />; // Comisiones (incluye tipos de servicio)

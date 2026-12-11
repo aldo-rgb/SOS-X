@@ -802,6 +802,7 @@
       "instructions": "Direcciones",
       "suppliers": "Costeo Proveedores",
       "commissions": "Comisiones",
+      "reglasCobro": "Reglas de Cobro",
       "ordenesHistorial": "Órdenes y Cotizaciones",
       "cobroExcepciones": "Excepciones de Cobro",
       "reports": "Reportes",

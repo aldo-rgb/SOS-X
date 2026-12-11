@@ -192,6 +192,7 @@ import {
 } from './fiscalConstanciaController';
 import { listarCobroExcepciones, resolverCobroExcepcion } from './cobroExcepciones';
 import { consultarBitacora } from './bitacoraCambios';
+import { listarReglasCobro, historialReglaCobro, actualizarReglaCobro } from './reglasCobro';
 import {
   createPaymentOrder,
   capturePaymentOrder,
@@ -2885,6 +2886,11 @@ app.patch('/api/admin/cobro-excepciones/:id', authenticateToken, requireMinLevel
 
 // Bitácora de cambios por orden/guía (tarea 1245). CS+ (misma audiencia que el historial de órdenes).
 app.get('/api/admin/bitacora', authenticateToken, requireMinLevel(ROLES.CUSTOMER_SERVICE), consultarBitacora);
+
+// Reglas de cobro (tarea 1247). Lectura: cualquier empleado (incluye asesores). Edición: admin+.
+app.get('/api/reglas-cobro', authenticateToken, listarReglasCobro);
+app.get('/api/reglas-cobro/:servicioKey/historial', authenticateToken, historialReglaCobro);
+app.put('/api/reglas-cobro/:servicioKey', authenticateToken, requireMinLevel(ROLES.ADMIN), actualizarReglaCobro);
 app.get('/api/legacy/ine-proxy', authenticateToken, proxyIneImage);
 app.get('/api/legacy/quotes/pendings', authenticateToken, requireRole(ROLES.SUPER_ADMIN, ROLES.BRANCH_MANAGER, ROLES.ADMIN, ROLES.DIRECTOR, ROLES.WAREHOUSE_OPS, ROLES.CUSTOMER_SERVICE), getLegacyQuotesPendings);
 app.get('/api/legacy/quotes/pendings/:boxId', authenticateToken, requireRole(ROLES.SUPER_ADMIN, ROLES.BRANCH_MANAGER, ROLES.ADMIN, ROLES.DIRECTOR, ROLES.WAREHOUSE_OPS, ROLES.CUSTOMER_SERVICE), getLegacyQuotesPendings);

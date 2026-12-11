@@ -5675,6 +5675,19 @@ export const chat = async (req: AuthRequest, res: Response): Promise<void> => {
       }
     } catch { /* si falla, seguimos sin la inyección */ }
 
+    // Reglas de cobro vigentes (tarea 1247). Así Cajito responde sobre cobros y
+    // totales CITANDO la regla escrita ("según la regla vigente de…"), en vez de
+    // dar cifras sin fundamento. Ej.: por qué la última milla de una guía AIR
+    // está en $0 (va incluida en el flete aéreo).
+    try {
+      const { reglasCobroParaCajito } = await import('./reglasCobro');
+      const reglas = await reglasCobroParaCajito();
+      if (reglas) {
+        systemPrompt += '\n\n=== ' + reglas
+          + '\n\nCuando te pregunten por un cobro, un total o por qué algo sale en $0, responde CITANDO la regla vigente de arriba. Si el caso no cae en ninguna, dilo; no inventes la regla.';
+      }
+    } catch { /* sin reglas se sigue igual */ }
+
     // Los folios del mensaje, resueltos. Mismo helper que usa la via de la
     // app de direccion, para que las dos digan lo mismo.
     systemPrompt += await datosDeFoliosEnElMensaje(message);
