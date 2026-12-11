@@ -2685,8 +2685,13 @@ export const paqueteriaHandoffScan = async (req: Request, res: Response): Promis
                 v = v.replace(/([A-Z]{2,}\.[A-Z]{2,})-/gi, '$1/');
                 v = v.replace(/TRACK-/gi, 'TRACK/');
             }
-            // Extraer tracking de URL
-            const urlMatch = v.match(/(?:TRACK|T)[/-]([A-Z0-9-]+)/i);
+            // Extraer tracking de URL. OJO: "TRACK|T" DEBE ir pegado a inicio de
+            // cadena, "/" o ".", para que sea un segmento de URL y no una letra en
+            // medio de la guia. Sin ese ancla, la "T" suelta mordia cualquier guia
+            // que terminara en "T-NNN": AIR2623539UIRGT-001 (child_no de eVISA/aereo)
+            // se truncaba a "001" y Cargar Unidad respondia "solo el numero de caja"
+            // aunque mandaran la guia completa (tarea 1203).
+            const urlMatch = v.match(/(?:^|[/.])(?:TRACK|T)[/-]([A-Z0-9-]+)/i);
             if (urlMatch) return urlMatch[1] as string;
             // Auto-insertar guion si viene pegado (US1379808951 → US-1379808951)
             const prefixMatch = v.match(/^(US|AIR|LOG|TRK)(\d+)$/);
