@@ -913,21 +913,23 @@ export const createPayPalPayment = async (req: AuthRequest, res: Response): Prom
       });
     }
 
-    // Tope de PayPal por transaccion. En esta cuenta PayPal rechaza los montos
-    // grandes con un 422 cripti­co ("...semantically incorrect, or failed business
-    // validation"), que el cliente veia sin saber que hacer (TKT-2026-4198,
-    // orden de $44,154 MXN). Historicamente ninguna orden PayPal por arriba de
-    // ~$16,800 MXN se ha podido crear. En vez de dejar pasar el error de PayPal,
-    // avisamos claro y lo mandamos a otro metodo. Configurable por si PayPal lo
-    // cambia (PAYPAL_MAX_AMOUNT_MXN).
-    const PAYPAL_MAX_MXN = Number(process.env.PAYPAL_MAX_AMOUNT_MXN || 20000);
-    if (Number(total) > PAYPAL_MAX_MXN) {
+    // NOTA (tareas 1223/1249): antes aquí había un tope de monto ($20,000) con la
+    // idea de que PayPal rechazaba los montos grandes. Se comprobó contra PayPal
+    // que NO es el monto: la cuenta de Rodada (PO Box) crea órdenes sin problema
+    // hasta $44,154+, y la cuenta de Urban Wod (aéreo) las rechaza TODAS (incluso
+    // $100) con 422 PAYEE_ACCOUNT_RESTRICTED porque esa cuenta PayPal está
+    // RESTRINGIDA por PayPal. El tope bloqueaba pagos legítimos de Rodada. Se
+    // quita; el fallo real (cuenta restringida) se atrapa abajo con un mensaje
+    // claro en vez del error críptico de PayPal.
+
+    // Opcional: tope de seguridad por si PayPal lo necesitara (0 = sin tope).
+    const PAYPAL_MAX_MXN = Number(process.env.PAYPAL_MAX_AMOUNT_MXN || 0);
+    if (PAYPAL_MAX_MXN > 0 && Number(total) > PAYPAL_MAX_MXN) {
       return res.status(422).json({
         success: false,
         error: 'PayPal no admite pagos de este monto',
-        message: `PayPal no puede procesar pagos mayores a $${PAYPAL_MAX_MXN.toLocaleString('es-MX')} MXN. `
-          + `Tu total es $${Number(total).toLocaleString('es-MX', { minimumFractionDigits: 2 })} MXN: `
-          + `págalo por transferencia u otro método, o divídelo en pagos más pequeños.`,
+        message: `Tu total es $${Number(total).toLocaleString('es-MX', { minimumFractionDigits: 2 })} MXN: `
+          + `págalo por transferencia u otro método.`,
         paypalMaxMxn: PAYPAL_MAX_MXN,
       });
     }
@@ -1096,10 +1098,25 @@ export const createPayPalPayment = async (req: AuthRequest, res: Response): Prom
     });
 
   } catch (error: any) {
-    console.error('❌ Error creating PayPal payment:', error.response?.data || error.message);
-    res.status(500).json({ 
-      success: false, 
-      error: error.response?.data?.message || 'Error creando pago con PayPal'
+    const ppd = error.response?.data;
+    const issue = String(ppd?.details?.[0]?.issue || '');
+    console.error('❌ Error creating PayPal payment:', ppd || error.message);
+    // La cuenta PayPal del emisor está RESTRINGIDA/limitada por PayPal
+    // (PAYEE_ACCOUNT_RESTRICTED → 422). PayPal devuelve un mensaje críptico
+    // ("...failed business validation") que el cliente veía sin saber qué hacer
+    // (tareas 1223/1249, aéreo/Urban Wod). Se le da uno claro y se le manda a
+    // otro método; el monto no tiene nada que ver.
+    if (error.response?.status === 422 || /RESTRICTED/i.test(issue)) {
+      return res.status(422).json({
+        success: false,
+        error: 'PayPal no disponible',
+        message: 'En este momento no se puede pagar este servicio con PayPal. '
+          + 'Págalo por transferencia u otro método, o pídele a tu asesor el dato para transferencia.',
+      });
+    }
+    res.status(500).json({
+      success: false,
+      error: 'No se pudo crear el pago con PayPal. Intenta con otro método de pago.'
     });
   }
 };

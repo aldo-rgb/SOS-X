@@ -576,8 +576,19 @@ export const createPoboxPaypalPayment = async (req: Request, res: Response): Pro
         });
 
     } catch (error: any) {
-        console.error('Error creando pago PayPal PO Box:', error.response?.data || error.message);
-        res.status(500).json({ error: 'Error al crear orden de pago' });
+        const ppd = error.response?.data;
+        const issue = String(ppd?.details?.[0]?.issue || '');
+        console.error('Error creando pago PayPal PO Box:', ppd || error.message);
+        // Cuenta PayPal restringida por PayPal (PAYEE_ACCOUNT_RESTRICTED → 422):
+        // mensaje claro en vez del error críptico (tareas 1223/1249).
+        if (error.response?.status === 422 || /RESTRICTED/i.test(issue)) {
+            return res.status(422).json({
+                error: 'PayPal no disponible',
+                message: 'En este momento no se puede pagar este servicio con PayPal. '
+                    + 'Págalo por transferencia u otro método, o pídele a tu asesor el dato para transferencia.',
+            });
+        }
+        res.status(500).json({ error: 'No se pudo crear el pago con PayPal. Intenta con otro método.' });
     }
 };
 
