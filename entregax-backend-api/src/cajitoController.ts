@@ -5688,6 +5688,18 @@ export const chat = async (req: AuthRequest, res: Response): Promise<void> => {
       }
     } catch { /* sin reglas se sigue igual */ }
 
+    // Fuente única del total (tarea 1244). El total que vale es el GUARDADO en la
+    // orden de pago, no uno que calcules tú sumando costos de la guía: si los
+    // recalculas, dices otra cifra distinta a la del PDF, el Escáner y la orden
+    // (caso RO-597806B5: recalculado $2,174.30 vs guardado $1,698.20).
+    systemPrompt += '\n\n=== TOTAL DE UNA GUÍA U ORDEN: USA EL GUARDADO ===\n'
+      + 'El total autoritativo de una guía/orden es el que quedó GUARDADO en su orden de pago. '
+      + 'Para darlo, usa lookup_package_payment y responde con el amount de la orden (la pagada o vigente; '
+      + 'si hay varias, la pagada manda, luego la pendiente más reciente). NUNCA calcules tú el total de una '
+      + 'guía sumando sus costos (servicio + flete + GEX): eso da una cifra distinta a la del PDF, el Escáner '
+      + 'y la orden. Si la guía NO tiene orden, dilo ("aún no tiene orden de pago generada") en vez de inventar '
+      + 'una cifra. Las reglas de cobro de arriba son para EXPLICAR cómo se compone ese total, no para recalcularlo.';
+
     // Los folios del mensaje, resueltos. Mismo helper que usa la via de la
     // app de direccion, para que las dos digan lo mismo.
     systemPrompt += await datosDeFoliosEnElMensaje(message);
