@@ -299,8 +299,10 @@ export const startCobroExcepcionesAlertaCron = () => {
 export const startCobroExcepcionesReporteDiarioCron = () => {
   const correr = async () => {
     try {
-      // Reescanea las últimas 48h (recoge correcciones y órdenes del día anterior).
-      await scanCobroExcepciones('48 hours');
+      // Reescanea los últimos 7 días (recoge correcciones y el backlog reciente, no
+      // solo el día anterior) para que el panel se mantenga poblado y no aparezca
+      // vacío si aún no cae una orden nueva en la ventana corta de la alerta.
+      await scanCobroExcepciones('7 days');
       const r = await pool.query(
         `SELECT COUNT(*)::int AS n,
                 COALESCE(SUM(shortfall),0)::numeric(14,2) AS monto,
