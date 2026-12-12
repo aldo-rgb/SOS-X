@@ -121,6 +121,53 @@ export async function tareasConRespuestaDeJS(): Promise<Array<{ task_id: number;
   return r.rows;
 }
 
+/**
+ * Tareas que Juan Segura REABRIÓ comentando: tareas de los tableros vigilados
+ * donde Claude (autor 3) ya trabajó (dejó algún comentario) y Juan Segura comentó
+ * DESPUÉS del último comentario de Claude. Cubre el hueco de
+ * tareasConRespuestaDeJS, que solo ve tareas con una pregunta registrada: cuando
+ * Claude cerró una tarea en awaiting_confirmation (sin pregunta) y Juan Segura
+ * contesta "sigue mal", antes el vigilante no se enteraba (pasó en 1242/1243/1244).
+ *
+ * Excluye las que YA tienen un pendiente activo (esas las ve
+ * tareasConRespuestaDeJS) para no duplicar. No filtra por status: una tarea en
+ * awaiting_confirmation o reabierta igual se detecta. Devuelve su último
+ * comentario de Juan Segura para que el agente decida si confirma o reabre.
+ */
+export async function tareasReabiertasPorJS(dias = 14, limit = 20): Promise<Array<{ task_id: number; title: string; respuesta: string | null; respuesta_at: string }>> {
+  await ensureVigilanteTable();
+  const r = await pool.query(
+    `SELECT t.id AS task_id, t.title, js.body AS respuesta, js.created_at AS respuesta_at
+       FROM tasks t
+       JOIN LATERAL (
+         SELECT c.body, c.created_at
+           FROM task_comments c
+          WHERE c.task_id = t.id AND c.author_id = $1
+          ORDER BY c.created_at DESC
+          LIMIT 1
+       ) js ON TRUE
+      WHERE t.board_id = ANY($2::int[])
+        AND t.created_by = $1
+        -- Solo urgentes+importantes: el mandato del vigilante es 'fuego'. Sin esto
+        -- aparecían discusiones de negocio en tareas 'estrella' (p.ej. definir una
+        -- promoción) que no son solicitudes de desarrollo para el agente.
+        AND t.eisenhower = 'fuego'
+        AND t.status NOT IN ('completed','cancelled')
+        AND t.updated_at > NOW() - ($3 || ' days')::interval
+        -- Claude ya trabajó la tarea (dejó al menos un comentario)...
+        AND EXISTS (SELECT 1 FROM task_comments cc WHERE cc.task_id = t.id AND cc.author_id = $4)
+        -- ...y Juan Segura comentó DESPUÉS del último comentario de Claude.
+        AND js.created_at > (SELECT MAX(cl.created_at) FROM task_comments cl
+                              WHERE cl.task_id = t.id AND cl.author_id = $4)
+        -- No duplicar con las que ya tienen una pregunta registrada activa.
+        AND NOT EXISTS (SELECT 1 FROM vigilante_pendientes vp
+                         WHERE vp.task_id = t.id AND vp.resumed_at IS NULL AND vp.answered_at IS NULL)
+      ORDER BY js.created_at ASC
+      LIMIT $5`,
+    [JUAN_SEGURA_ID, BOARDS_VIGILADOS, String(dias), CLAUDE_AUTHOR_ID, limit]);
+  return r.rows;
+}
+
 /** Marca una pregunta pendiente como ya retomada por el agente. */
 export async function marcarRetomada(taskId: number): Promise<void> {
   await ensureVigilanteTable();
