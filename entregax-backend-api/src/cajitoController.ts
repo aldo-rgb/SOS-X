@@ -1382,6 +1382,61 @@ export const TOOLS: ToolDef[] = [
     }
   },
 
+  // -------------------- PO BOX: guías por VOLUMEN / CBM --------------------
+  // Cajito no supo contestar "qué guías PO Box recientes tienen CBM ≥ 0.100 o
+  // medidas grandes" (CJD-2026-0056, tarea 1258): no tenía cómo calcular el CBM
+  // ni filtrar por volumen. El CBM se arma de las dimensiones de la guía
+  // (largo×ancho×alto cm → m³ = /1,000,000) por caja × total de cajas.
+  {
+    name: 'guias_pobox_por_volumen',
+    requiredCapability: 'cajito.read.warehouses',
+    readOnly: true,
+    description: 'Lista guías PO Box USA recientes por su VOLUMEN (CBM) o medidas: trae número de guía, cliente, casillero, dimensiones en cm, peso y el CBM calculado de la CAJA. Úsala cuando pregunten por guías "voluminosas", con "CBM/volumen" arriba de cierto valor, o con "medidas grandes". Filtra por CBM mínimo por caja y/o por un lado mínimo en cm. Sin filtros usa CBM ≥ 0.100.',
+    parameters: {
+      type: 'object',
+      properties: {
+        cbm_min: { type: 'number', description: 'CBM mínimo por caja (m³). Por defecto 0.100.' },
+        lado_min_cm: { type: 'number', description: 'Opcional: alguna dimensión (largo/ancho/alto) ≥ este valor en cm.' },
+        dias: { type: 'number', description: 'Ventana en días hacia atrás por fecha de recepción/creación. Por defecto 30.' },
+        limite: { type: 'number', description: 'Máximo de guías a devolver. Por defecto 25, tope 100.' },
+      },
+    },
+    handler: async ({ cbm_min, lado_min_cm, dias, limite }) => {
+      const cbmMin = Number.isFinite(Number(cbm_min)) && Number(cbm_min) >= 0 ? Number(cbm_min) : 0.100;
+      const ladoMin = Number(lado_min_cm) > 0 ? Number(lado_min_cm) : 0;
+      const ventana = Math.max(1, Math.min(365, Number(dias) || 30));
+      const lim = Math.max(1, Math.min(100, Number(limite) || 25));
+      // CBM por CAJA = L*W*H/1e6. Se filtra y ordena por el volumen de la caja
+      // física (no por total_boxes, que en las guías hijas hereda el conteo del
+      // master e inflaría el CBM): "guía voluminosa" = caja grande.
+      const r = await pool.query(
+        `SELECT p.tracking_internal AS guia, p.tracking_provider AS guia_externa,
+                u.box_id AS casillero, u.full_name AS cliente,
+                COALESCE(p.pkg_length,0) AS largo_cm, COALESCE(p.pkg_width,0) AS ancho_cm,
+                COALESCE(p.pkg_height,0) AS alto_cm, p.weight AS peso_kg,
+                p.status AS estado,
+                (p.received_at)::date AS recibido,
+                ROUND(COALESCE(p.pkg_length,0)*COALESCE(p.pkg_width,0)*COALESCE(p.pkg_height,0)/1000000.0, 3) AS cbm_por_caja
+           FROM packages p
+           LEFT JOIN users u ON u.id = p.user_id
+          WHERE p.service_type::text = 'POBOX_USA'
+            AND COALESCE(p.is_master,false) = false
+            AND COALESCE(p.pkg_length,0) > 0 AND COALESCE(p.pkg_width,0) > 0 AND COALESCE(p.pkg_height,0) > 0
+            AND COALESCE(p.received_at, p.created_at) > NOW() - make_interval(days => $1)
+            AND (COALESCE(p.pkg_length,0)*COALESCE(p.pkg_width,0)*COALESCE(p.pkg_height,0)/1000000.0) >= $2
+            AND ($3 = 0 OR GREATEST(COALESCE(p.pkg_length,0),COALESCE(p.pkg_width,0),COALESCE(p.pkg_height,0)) >= $3)
+          ORDER BY cbm_por_caja DESC
+          LIMIT $4`,
+        [String(ventana), cbmMin, ladoMin, lim]);
+      return {
+        criterio: { cbm_min_por_caja: cbmMin, lado_min_cm: ladoMin, dias: ventana },
+        total: r.rows.length,
+        guias: r.rows,
+        nota: 'El CBM por caja es largo×ancho×alto (cm) ÷ 1,000,000. Solo guías con dimensiones capturadas.',
+      };
+    }
+  },
+
   // -------------------- CONTENEDORES MARÍTIMOS --------------------
   {
     name: 'container_status_counts',
