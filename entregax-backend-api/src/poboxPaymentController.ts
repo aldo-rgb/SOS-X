@@ -1385,13 +1385,22 @@ export const createPoboxCashPayment = async (req: AuthRequest, res: Response): P
         try {
             const idsCanon = filteredPackageIds.map(Number).filter(Boolean);
             if (serviceTypeForConfig === 'POBOX_USA' && idsCanon.length > 0) {
-                const { totalCanonicoDeOrden, sellarFleteMasterMultipieza } = await import('./totalDeOrden');
+                const { totalCanonicoDeOrden, sellarFleteMasterMultipieza, sellarFleteLocalDeLaOrden } = await import('./totalDeOrden');
                 const { getUsdToMxnRate } = await import('./customerServiceController');
                 // 🚚 Master multipieza: sellar en el master el flete que ya vive en
                 // sus hijas antes de cotizar, para que el escaner y Cajito (que leen
                 // la columna del master) coincidan con el total de la orden. Tarea
                 // 1218: el flete es de la guia completa, no una porcion por caja.
                 await sellarFleteMasterMultipieza(pool, idsCanon);
+                // 🚚 Entrega local ($99/caja entregax_pobox, gratis desde 3): el camino
+                // del ASESOR ya la sellaba, pero este camino del CLIENTE (app/web) solo
+                // sellaba el master y NUNCA el flete local, asi que toda orden PO Box
+                // hecha desde la app nacia con el local en $0 y el total canonico —que lee
+                // national_shipping_cost tal cual— no lo cobraba (tarea 1236). Se sella aqui
+                // igual que el asesor para que el $99 entre al total hacia adelante. No
+                // toca guias ya pagadas (el UPDATE lo excluye) ni borra el flete PQTX (salta
+                // los carriers sin precio fijo).
+                await sellarFleteLocalDeLaOrden(pool, idsCanon);
                 const canon = await totalCanonicoDeOrden(pool, idsCanon, null, await getUsdToMxnRate());
                 if (canon && canon.total > 0 && canon.total - Number(finalTotalAmount) >= 0.01) {
                     console.warn(
