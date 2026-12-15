@@ -3,6 +3,7 @@ import {
   Box, Paper, Typography, Button, Chip, CircularProgress, Stack, Divider,
   Accordion, AccordionSummary, AccordionDetails, TextField, Alert, AlertTitle,
   Dialog, DialogTitle, DialogContent, DialogActions, Radio, Checkbox, Tooltip, Snackbar,
+  Switch, FormControlLabel,
 } from '@mui/material';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
@@ -51,6 +52,10 @@ export default function ComprobantesPendientes({
   const [notaCand, setNotaCand] = useState<string | null>(null);
   const [cargandoCand, setCargandoCand] = useState(false);
   const [elegido, setElegido] = useState<number | null>(null);
+  // Un pago puede llegar en VARIOS depósitos (tarea 1233): este modo deja marcar
+  // más de un movimiento del banco para respaldar UNA sola orden.
+  const [varios, setVarios] = useState(false);
+  const [elegidos, setElegidos] = useState<number[]>([]);
   const [busqueda, setBusqueda] = useState('');
   const [confirmar, setConfirmar] = useState<Voucher | null>(null);
   const [sinLigar, setSinLigar] = useState<Voucher | null>(null);
@@ -78,7 +83,7 @@ export default function ComprobantesPendientes({
   useEffect(() => { cargar(); }, [cargar]);
 
   const buscarAbonos = useCallback(async (voucherId: number, q: string) => {
-    setCargandoCand(true); setElegido(null);
+    setCargandoCand(true); setElegido(null); setVarios(false); setElegidos([]);
     try {
       const r = await api.get(`/admin/vouchers/${voucherId}/bank-candidates${q ? `?q=${encodeURIComponent(q)}` : ''}`);
       setCandidatos(r.data?.candidatos || []);
@@ -110,7 +115,7 @@ export default function ComprobantesPendientes({
       .catch(() => { /* sin esto la pantalla sigue funcionando igual */ });
   };
 
-  const aprobar = async (v: Voucher, opts: { bank_entry_id?: number; aprobar_sin_ligar?: boolean; confirm_duplicate?: boolean }) => {
+  const aprobar = async (v: Voucher, opts: { bank_entry_id?: number; bank_entry_ids?: number[]; aprobar_sin_ligar?: boolean; confirm_duplicate?: boolean }) => {
     setGuardando(true);
     try {
       const r = await api.post(`/admin/voucher/approve/${v.id}`, { ...opts, ordenes_extra: extras });
@@ -325,20 +330,53 @@ export default function ComprobantesPendientes({
                             {notaCand || 'Prueba buscando por el nombre de quien deposita.'}
                             <b> Ojo: esto no quiere decir que el cliente no haya pagado.</b>
                           </Alert>
-                        ) : (
-                          <Box sx={{ mb: 2, maxHeight: 320, overflowY: 'auto', border: '1px solid #e0e0e0', borderRadius: 1 }}>
-                            {candidatos.map((c) => (
+                        ) : (() => {
+                          // Modo "varios depósitos": el cliente pagó UNA orden en
+                          // varias partes. Se marcan varios movimientos y entre
+                          // todos deben cubrir la orden (tarea 1233).
+                          const objetivo = Number(v.order_amount || v.declared_amount || 0);
+                          const sumaVarios = candidatos
+                            .filter((c) => elegidos.includes(c.id))
+                            .reduce((t, c) => t + Math.min(Number(c.disponible ?? c.abono) || 0, objetivo), 0);
+                          const cubre = sumaVarios + 0.01 >= objetivo && elegidos.length > 0;
+                          return (
+                          <Box sx={{ mb: 2 }}>
+                            <FormControlLabel
+                              sx={{ mb: 0.5 }}
+                              control={<Switch size="small" checked={varios} onChange={(e) => {
+                                setVarios(e.target.checked); setElegido(null); setElegidos([]);
+                              }} />}
+                              label={<Typography variant="body2">El cliente pagó esta orden en <b>varios depósitos</b></Typography>}
+                            />
+                            {varios && (
+                              <Alert severity={cubre ? 'success' : 'info'} sx={{ mb: 1, py: 0.5 }}>
+                                Marcados: <b>{money(sumaVarios)}</b> de {money(objetivo)}.
+                                {cubre ? ' Ya cubren la orden.' : ' Marca los depósitos hasta cubrir la orden.'}
+                              </Alert>
+                            )}
+                          <Box sx={{ maxHeight: 320, overflowY: 'auto', border: '1px solid #e0e0e0', borderRadius: 1 }}>
+                            {candidatos.map((c) => {
+                              const seleccionable = varios ? (Number(c.disponible ?? c.abono) > 0) : c.alcanza;
+                              const marcado = varios ? elegidos.includes(c.id) : elegido === c.id;
+                              const toggle = () => {
+                                if (!seleccionable) return;
+                                if (varios) setElegidos((prev) => prev.includes(c.id) ? prev.filter((x) => x !== c.id) : [...prev, c.id]);
+                                else setElegido(c.id);
+                              };
+                              return (
                               <Box
-                                key={c.id} onClick={() => c.alcanza && setElegido(c.id)}
+                                key={c.id} onClick={toggle}
                                 sx={{
                                   display: 'flex', alignItems: 'center', gap: 1, p: 1.2,
                                   borderBottom: '1px solid #eee',
-                                  cursor: c.alcanza ? 'pointer' : 'not-allowed',
-                                  opacity: c.alcanza ? 1 : 0.5,
-                                  bgcolor: elegido === c.id ? '#E8F5E9' : 'transparent',
+                                  cursor: seleccionable ? 'pointer' : 'not-allowed',
+                                  opacity: seleccionable ? 1 : 0.5,
+                                  bgcolor: marcado ? '#E8F5E9' : 'transparent',
                                 }}
                               >
-                                <Radio size="small" checked={elegido === c.id} disabled={!c.alcanza} />
+                                {varios
+                                  ? <Checkbox size="small" checked={marcado} disabled={!seleccionable} />
+                                  : <Radio size="small" checked={marcado} disabled={!seleccionable} />}
                                 <Box sx={{ flex: 1, minWidth: 0 }}>
                                   <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
                                     <Typography fontWeight={700}>{money(c.abono)}</Typography>
@@ -349,17 +387,25 @@ export default function ComprobantesPendientes({
                                   <Typography variant="caption" color="text.secondary" sx={{ display: 'block', wordBreak: 'break-word' }}>
                                     {c.concepto}
                                   </Typography>
-                                  {!c.alcanza && (
+                                  {!c.alcanza && !varios && (
                                     <Typography variant="caption" color="error">
                                       Este movimiento ya se usó casi todo: solo quedan {money(c.disponible)} libres,
                                       y este comprobante es de {money(v.declared_amount)}.
                                     </Typography>
                                   )}
+                                  {varios && Number(c.disponible ?? c.abono) > 0 && (
+                                    <Typography variant="caption" color="text.secondary">
+                                      Disponible: {money(c.disponible ?? c.abono)}
+                                    </Typography>
+                                  )}
                                 </Box>
                               </Box>
-                            ))}
+                              );
+                            })}
                           </Box>
-                        )}
+                          </Box>
+                          );
+                        })()}
 
                         {/* PASO 2b · ¿el depósito cubre otras órdenes? */}
                         {otras && otras.otras?.length > 0 && (() => {
@@ -484,14 +530,22 @@ export default function ComprobantesPendientes({
 
                         {/* PASO 3 */}
                         <Typography fontWeight={800} sx={{ mb: 0.5 }}>Paso 3 · Decide</Typography>
+                        {(() => {
+                          const objetivo = Number(v.order_amount || v.declared_amount || 0);
+                          const sumaVarios = candidatos
+                            .filter((c) => elegidos.includes(c.id))
+                            .reduce((t, c) => t + Math.min(Number(c.disponible ?? c.abono) || 0, objetivo), 0);
+                          const listoVarios = varios && elegidos.length > 0 && sumaVarios + 0.01 >= objetivo;
+                          const listo = varios ? listoVarios : !!elegido;
+                          return (
                         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} sx={{ mt: 1 }}>
                           <Tooltip title={v.pago_ya_registrado
                             ? 'Este pago ya está registrado en la orden: no hay nada que autorizar'
-                            : (elegido ? '' : 'Primero elige el movimiento del banco en el Paso 2')}>
+                            : (listo ? '' : (varios ? 'Marca depósitos hasta cubrir la orden en el Paso 2' : 'Primero elige el movimiento del banco en el Paso 2'))}>
                             <span>
                               <Button
                                 variant="contained" color="success" startIcon={<CheckCircleIcon />}
-                                disabled={!elegido || !!v.pago_ya_registrado}
+                                disabled={!listo || !!v.pago_ya_registrado}
                                 onClick={() => setConfirmar(v)}
                               >
                                 Sí pagó — autorizar
@@ -506,6 +560,8 @@ export default function ComprobantesPendientes({
                             Autorizar sin encontrar el depósito
                           </Button>
                         </Stack>
+                          );
+                        })()}
                       </Box>
                     )}
                   </Paper>
@@ -539,7 +595,7 @@ export default function ComprobantesPendientes({
         <DialogActions>
           <Button onClick={() => setConfirmar(null)}>Cancelar</Button>
           <Button variant="contained" color="success" disabled={guardando}
-            onClick={() => confirmar && aprobar(confirmar, { bank_entry_id: elegido! })}>
+            onClick={() => confirmar && aprobar(confirmar, varios ? { bank_entry_ids: elegidos } : { bank_entry_id: elegido! })}>
             {guardando ? 'Autorizando…' : 'Sí, autorizar'}
           </Button>
         </DialogActions>

@@ -1433,8 +1433,26 @@ export const approveVoucher = async (req: AuthRequest, res: Response) => {
     // todavía no aparece en el estado de cuenta.
     const rolAdmin = String((req.user as any)?.role || '').toLowerCase();
     const esSuperAdmin = rolAdmin === 'super_admin';
-    const bankEntryId = Number(req.body?.bank_entry_id) || null;
+    // Un pago puede llegar en VARIOS depósitos (p.ej. dos transferencias para la
+    // misma orden). Antes solo se podía ligar UNO (bank_entry_id), así que una
+    // orden pagada en partes se quedaba sin poder respaldarse completa (tarea
+    // 1233). Ahora se aceptan varios (bank_entry_ids[]); cada uno abona a la orden
+    // hasta cubrirla. Se mantiene bank_entry_id para compatibilidad.
+    const bankEntryIds: number[] = Array.isArray(req.body?.bank_entry_ids)
+      ? req.body.bank_entry_ids.map((n: any) => Number(n)).filter((n: number) => Number.isFinite(n) && n > 0)
+      : [];
+    const bankEntryId = bankEntryIds.length > 0 ? bankEntryIds[0] : (Number(req.body?.bank_entry_id) || null);
+    const variosDepositos = bankEntryIds.length > 1;
     const sinLigar = req.body?.aprobar_sin_ligar === true || req.body?.aprobar_sin_ligar === 'true';
+
+    // Varios depósitos a UNA orden y "órdenes extra" (un depósito a varias órdenes)
+    // son casos opuestos: combinarlos enreda cuánto toma cada quién. Se rechaza.
+    if (variosDepositos && ordenesExtra.length > 0) {
+      return res.status(409).json({
+        error: 'No se pueden combinar varios depósitos con órdenes extra',
+        message: 'Elige varios depósitos para ESTA orden, o un depósito para varias órdenes, pero no ambos a la vez.',
+      });
+    }
 
     if (!bankEntryId && !(esSuperAdmin && sinLigar)) {
       return res.status(409).json({
@@ -1467,11 +1485,51 @@ export const approveVoucher = async (req: AuthRequest, res: Response) => {
       }
 
       if (bankEntryId) {
-        const { ensureLedgerSchema, aplicarAbono, AbonoAgotadoError } = await import('./bankEntryLedger');
+        const { ensureLedgerSchema, aplicarAbono, saldoDisponible, AbonoAgotadoError } = await import('./bankEntryLedger');
         await ensureLedgerSchema();
         const v = result.rows[0];
         const adminNombre = (req.user as any)?.full_name || (req.user as any)?.email || 'Admin';
         try {
+          if (variosDepositos) {
+            // Varios depósitos a ESTA orden: cada uno abona hasta cubrir lo que
+            // le falta por respaldar a la orden (su monto menos lo ya ligado),
+            // tomando como tope el saldo disponible del movimiento. Igual que el
+            // ligado manual de Contabilidad > Bancos, pero desde la autorización.
+            const montoOrden = Number(dup?.order_amount) || Number(v.declared_amount) || 0;
+            const yaResp = Number((await client.query(
+              `SELECT COALESCE(SUM(monto_aplicado),0)::numeric AS n FROM bank_entry_applications
+                WHERE reversed_at IS NULL AND (payment_order_id = $1 OR payment_reference = $2)`,
+              [v.payment_order_id, dup?.payment_reference || null])).rows[0].n) || 0;
+            let falta = Math.round((montoOrden - yaResp) * 100) / 100;
+            let aplicadoTotal = 0;
+            for (const eid of bankEntryIds) {
+              if (falta <= 0) break;
+              const saldo = await saldoDisponible(client, eid, true);
+              const disp = saldo ? Number(saldo.disponible) : 0;
+              const monto = Math.round(Math.min(disp, falta) * 100) / 100;
+              if (!(monto > 0)) continue;
+              await aplicarAbono(client, {
+                bankEntryId: eid,
+                montoAplicado: monto,
+                origen: 'comprobante_manual',
+                paymentOrderId: v.payment_order_id,
+                paymentReference: dup?.payment_reference || null,
+                voucherId: Number(id),
+                aplicadoPor: adminId ?? null,
+                aplicadoPorNombre: adminNombre,
+              });
+              falta = Math.round((falta - monto) * 100) / 100;
+              aplicadoTotal = Math.round((aplicadoTotal + monto) * 100) / 100;
+            }
+            if (!(aplicadoTotal > 0)) {
+              await client.query('ROLLBACK');
+              client.release();
+              return res.status(409).json({
+                error: 'No se pudo ligar ningún depósito',
+                message: 'Los movimientos elegidos ya están aplicados o no tienen saldo disponible.',
+              });
+            }
+          } else {
           // 🐛 El comprobante consumia el importe COMPLETO del abono aunque su
           // orden fuera mucho menor. Con ALEX HUANG —deposito de \$10,813.55 y
           // orden de \$2,633.80— la primera orden se llevo los \$10,813.55 y al
@@ -1491,6 +1549,7 @@ export const approveVoucher = async (req: AuthRequest, res: Response) => {
             aplicadoPor: adminId ?? null,
             aplicadoPorNombre: adminNombre,
           });
+          }
         } catch (e: any) {
           await client.query('ROLLBACK');
           client.release();
