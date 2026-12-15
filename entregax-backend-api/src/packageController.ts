@@ -5559,6 +5559,31 @@ export const dispatchConsolidation = async (req: Request, res: Response): Promis
 
 // ============ ASIGNAR INSTRUCCIONES DE ENTREGA (GENÉRICO) ============
 /**
+ * Captura best-effort de un fallo al guardar instrucciones (tarea 1165). El
+ * capturador original solo grababa las excepciones (500); pero el "Error al
+ * guardar instrucciones de entrega" que ve el cliente puede ser un 404/403/400
+ * (p.ej. el móvil manda packageType='usa' por defecto y el backend no encuentra
+ * la guía externa del cliente). Ahora TODO fallo del endpoint se registra con la
+ * guía, el tipo y el motivo para pinpointear la causa en la próxima ocurrencia.
+ */
+async function logFalloInstruccion(req: Request, status: number, motivo: string): Promise<void> {
+    try {
+        await pool.query(
+            `CREATE TABLE IF NOT EXISTS instruccion_entrega_errores (
+               id SERIAL PRIMARY KEY, package_type TEXT, package_id TEXT, user_id INTEGER,
+               error_message TEXT, error_stack TEXT, body JSONB, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`);
+        await pool.query(
+            `INSERT INTO instruccion_entrega_errores (package_type, package_id, user_id, error_message, error_stack, body)
+             VALUES ($1,$2,$3,$4,$5,$6)`,
+            [(req.params as any)?.packageType || null, String((req.params as any)?.packageId || ''),
+             (req as any)?.user?.userId || null, `HTTP ${status}: ${motivo}`.slice(0, 2000),
+             null, JSON.stringify(req.body || {})]);
+    } catch (e: any) {
+        console.warn('[instrucciones] no pude registrar el fallo:', e?.message);
+    }
+}
+
+/**
  * Endpoint genérico para asignar dirección e instrucciones de entrega
  * Funciona para: packages (PO Box USA), maritime_orders, china_receipts
  */
@@ -6477,9 +6502,10 @@ export const assignDeliveryInstructions = async (req: Request, res: Response) =>
             }
 
             default:
-                return res.status(400).json({ 
-                    success: false, 
-                    error: `Tipo de paquete no soportado: ${packageType}` 
+                await logFalloInstruccion(req, 400, `Tipo de paquete no soportado: ${packageType}`);
+                return res.status(400).json({
+                    success: false,
+                    error: `Tipo de paquete no soportado: ${packageType}`
                 });
         }
 
@@ -6503,15 +6529,17 @@ export const assignDeliveryInstructions = async (req: Request, res: Response) =>
             }
             if (!existsQuery || existsQuery.rows.length === 0) {
                 console.log(`❌ Paquete ${packageId} no existe en la base de datos`);
+                await logFalloInstruccion(req, 404, `Paquete #${packageId} no encontrado (packageType=${packageType})`);
                 return res.status(404).json({
                     success: false,
                     error: `Paquete #${packageId} no encontrado`
                 });
             } else {
                 console.log(`❌ Usuario ${userId} no tiene permiso para paquete ${packageId} (dueño: ${existsQuery.rows[0].user_id})`);
-                return res.status(403).json({ 
-                    success: false, 
-                    error: 'No tienes permiso para modificar este paquete' 
+                await logFalloInstruccion(req, 403, `Sin permiso: dueño=${existsQuery.rows[0].user_id} userId=${userId}`);
+                return res.status(403).json({
+                    success: false,
+                    error: 'No tienes permiso para modificar este paquete'
                 });
             }
         }
