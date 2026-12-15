@@ -15085,10 +15085,15 @@ app.post('/api/public/quote', async (req: Request, res: Response) => {
         // exacto de 9.4 × $16.50, que era el costo de la ruta ($8.50) más el
         // margen genérico ($8) de esa mañana.
         //
-        // El tramo se busca con el peso REAL y el precio es por PIEZA, igual
-        // que en el cobro: ahi la consulta es `p.weight >= t.min_weight` sobre
-        // cada guia. Si se usara el peso cobrable, la cotizacion no empataria
-        // con la factura, que es justo el problema que se esta arreglando.
+        // El tramo se mide con el peso COBRABLE POR PIEZA (el mayor entre real y
+        // volumetrico de una caja), y el precio es por PIEZA. Antes este cotizador
+        // del asesor usaba el peso REAL "para empatar con la factura", pero el cobro
+        // (chinaController), el recosteo, el cotizador de la app (quoteController) y
+        // TDI YA usan el COBRABLE (tarea 1167): este era el ultimo camino desalineado,
+        // y como su cotizacion alimenta la orden de pago, una caja ligera pero
+        // voluminosa salia en el tramo de abajo (p.ej. $150 en vez de $250). Ahora
+        // empata con todos: el tramo va por el volumen de la pieza.
+        const pesoCobrablePorPieza = Math.max(pesoReal, pesoVol);
         const rutaStartUp = await pool.query(
           isExpress
             ? `SELECT id FROM air_routes WHERE is_active = true AND code = 'TDI-EXPRES' LIMIT 1`
@@ -15096,13 +15101,13 @@ app.post('/api/public/quote', async (req: Request, res: Response) => {
         );
         const rutaStartUpId = rutaStartUp.rows[0]?.id ?? null;
         let startUpUsd = 0;
-        if (rutaStartUpId && pesoReal > 0 && pesoReal <= 15) {
+        if (rutaStartUpId && pesoCobrablePorPieza > 0 && pesoCobrablePorPieza <= 15) {
           const su = await pool.query(
             `SELECT price_usd FROM air_startup_tiers
               WHERE route_id = $1 AND is_active = true
                 AND $2 >= min_weight AND $2 <= max_weight
               LIMIT 1`,
-            [rutaStartUpId, pesoReal]
+            [rutaStartUpId, pesoCobrablePorPieza]
           ).catch(() => ({ rows: [] as any[] }));
           startUpUsd = parseFloat(su.rows[0]?.price_usd || '0') || 0;
         }
@@ -15111,7 +15116,7 @@ app.post('/api/public/quote', async (req: Request, res: Response) => {
         let precioPorKg = 0;
         if (startUpUsd > 0) {
           // El por-kilo que se enseña es informativo: lo que se cobra es el plano.
-          precioPorKg = +(startUpUsd / pesoReal).toFixed(2);
+          precioPorKg = +(startUpUsd / pesoCobrablePorPieza).toFixed(2);
         } else if (tariffType in markupByType) {
           const routeRes = await pool.query(
             isExpress
