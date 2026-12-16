@@ -6119,6 +6119,22 @@ export const assignDeliveryInstructions = async (req: Request, res: Response) =>
                         // "150 MXN por caja, gratis a partir de 3 cajas".
                         if (shippingCostMxn <= 0 && !isPqtxPaid && !isEvisaPre && carrierNorm) {
                             try {
+                                const boxesFxRes = await pool.query(
+                                    `SELECT COALESCE(total_boxes, 1) AS boxes, tracking_internal, service_type::text AS svc FROM packages WHERE id = $1`, [packageId]
+                                );
+                                // 🇲🇽 PO Box metro MTY (tarea 1236): el carrier local gratis
+                                // ("local" / "EntregaX Local MTY") es la ENTREGA LOCAL de una
+                                // guía PO Box, que SÍ cobra como entregax_pobox ($99/caja, gratis
+                                // desde 3). La app manda "local" (gratis en otros servicios), así
+                                // que aquí se reclasifica para leer la tarifa correcta al asignar
+                                // instrucciones, igual que fleteLocalDeLaOrden. El Kit (USK-) va
+                                // gratis y se excluye. Antes quedaba en $0 y ni este paso ni la
+                                // orden lo cobraban (3 casos el 16-dic).
+                                const svcFx = String(boxesFxRes.rows[0]?.svc || '').toUpperCase();
+                                const trkFx = String(boxesFxRes.rows[0]?.tracking_internal || '').toUpperCase();
+                                const esLocalGratisMty = carrierNorm === 'local' || carrierNorm === 'entregaxlocalmty';
+                                const carrierKeyTarifa = (esLocalGratisMty && svcFx === 'POBOX_USA' && !trkFx.startsWith('USK-'))
+                                    ? 'entregaxpobox' : carrierNorm;
                                 const cfgFx = await pool.query(
                                     `SELECT price_label, price_per_package, free_from_qty
                                        FROM carrier_service_options
@@ -6126,12 +6142,9 @@ export const assignDeliveryInstructions = async (req: Request, res: Response) =>
                                         AND COALESCE(allows_collect, false) = false
                                         AND is_active = true
                                       LIMIT 1`,
-                                    [carrierNorm]
+                                    [carrierKeyTarifa]
                                 );
                                 const row = cfgFx.rows[0] || {};
-                                const boxesFxRes = await pool.query(
-                                    `SELECT COALESCE(total_boxes, 1) AS boxes, tracking_internal FROM packages WHERE id = $1`, [packageId]
-                                );
                                 // 🩹 REPACK: físicamente 1 caja (ver comentario Evisa arriba).
                                 const isRepackFx = String(boxesFxRes.rows[0]?.tracking_internal || '').toUpperCase().startsWith('US-REPACK-');
                                 const boxesFx = isRepackFx ? 1 : (Number(boxesFxRes.rows[0]?.boxes) || 1);
@@ -8870,6 +8883,28 @@ export const bulkAssignDelivery = async (req: Request, res: Response): Promise<a
         if (esPqtxDePaga && !(pkgShippingCost > 0)) {
           pkgShippingCost = await fleteDePqtxDeLaGuia(client, Number(pkgId), addrId, pkgBoxes, ownerId);
           console.log(`🚚 [Bulk Assign] guia ${pkgId}: la pantalla no mando flete, cotizado en $${pkgShippingCost}`);
+        }
+        // 🇲🇽 PO Box metro MTY (tarea 1236): el carrier local gratis ("local" /
+        // "EntregaX Local MTY") es la ENTREGA LOCAL de una guía PO Box y cobra como
+        // entregax_pobox ($99/caja, gratis desde 3). La pantalla manda "local"
+        // (gratis en otros servicios); aquí se reclasifica para cobrar, igual que el
+        // otro camino de asignación y fleteLocalDeLaOrden. El Kit (USK-) va gratis.
+        // Sin esto, la asignación en lote dejaba el flete local en $0 (tarea 1236).
+        const carrierNormLocal = String(carrierService || '').toLowerCase().replace(/[\s_]+/g, '');
+        const esLocalGratisMtyBulk = carrierNormLocal === 'local' || carrierNormLocal === 'entregaxlocalmty';
+        if (esLocalGratisMtyBulk && !isCollectBool && !(pkgShippingCost > 0)) {
+          try {
+            const meta = await client.query(`SELECT service_type::text AS svc, tracking_internal FROM packages WHERE id = $1`, [pkgId]);
+            const svc = String(meta.rows[0]?.svc || '').toUpperCase();
+            const trk = String(meta.rows[0]?.tracking_internal || '').toUpperCase();
+            if (svc === 'POBOX_USA' && !trk.startsWith('USK-')) {
+              const cfg = await client.query(`SELECT price_per_package, free_from_qty FROM carrier_service_options WHERE carrier_key = 'entregax_pobox' AND is_active = true LIMIT 1`);
+              const per = Number(cfg.rows[0]?.price_per_package) || 99;
+              const free = Number(cfg.rows[0]?.free_from_qty) || 3;
+              pkgShippingCost = pkgBoxes >= free ? 0 : +(per * pkgBoxes).toFixed(2);
+              console.log(`💰 [Bulk Assign] guia ${pkgId}: entrega local PO Box MTY ${pkgBoxes} caja(s) → $${pkgShippingCost}`);
+            }
+          } catch (e: any) { console.warn('[Bulk Assign] no pude reclasificar flete local MTY:', e?.message); }
         }
         const ventaUsd = pre ? (parseFloat(pre.pobox_venta_usd) || 0) : 0;
         const tc = pre ? (parseFloat(pre.registered_exchange_rate) || 0) : 0;
