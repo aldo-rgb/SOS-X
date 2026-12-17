@@ -71,6 +71,26 @@ export async function fleteDePqtxDeLaGuia(
         // (tarea 1235: una orden AIR_CHN_MX a Culiacan cargaba $476/guia de mas,
         // $2,856 en 6 guias). Para estos servicios el flete al cliente es 0.
         if (['AIR_CHN_MX', 'TDI_EXPRESS', 'TDI_AEREO'].includes(String(d.svc || '').toUpperCase())) return 0;
+        // 📦 PIEZA SOBREDIMENSIONADA (tarea 1262): si una pieza es muy grande
+        // (algun lado >= 150 cm) o muy pesada (>= 70 kg por pieza), la API de
+        // Paquete Express no la dimensiona y cae al piso de $400 aunque el envio
+        // real cueste decenas de miles (un huacal de 371x35x43 cm cobraba el
+        // piso cuando el envio real sale en decenas de miles). No sellamos ese piso
+        // enganoso: se marca la guia "requiere cotizacion manual", se levanta una
+        // excepcion de cobro para Gerencia y el flete queda PENDIENTE (0) hasta
+        // cotizar a mano.
+        {
+            const pesoPorPieza = Math.max(0.5, (Number(d.peso) || 1) / n);
+            const sobre = clasificaSobredimension(
+                d.sin_dims ? 0 : Number(d.l), d.sin_dims ? 0 : Number(d.w),
+                d.sin_dims ? 0 : Number(d.h), pesoPorPieza,
+            );
+            if (sobre.sobre) {
+                await marcarGuiaRequiereCotizacion(db, packageId, sobre.motivo);
+                console.warn(`[flete PQTX] guia ${packageId} sobredimensionada (${sobre.motivo}): flete pendiente de cotizacion manual`);
+                return 0;
+            }
+        }
         if (!d.zip) return PISO_POR_CAJA * n;
         // Sin dimensiones reales NO cotizamos: el default 30x30x30 mete un peso
         // volumetrico fantasma (~5.4 kg) que, en zonas lejanas, inflaba la tarifa
@@ -92,6 +112,72 @@ export async function fleteDePqtxDeLaGuia(
     } catch (e: any) {
         console.warn(`[flete PQTX] no pude cotizar la guia ${packageId}, cobro el piso:`, e?.message);
         return PISO_POR_CAJA * n;
+    }
+}
+
+/**
+ * PIEZA SOBREDIMENSIONADA (tarea 1262). Umbrales acordados: una pieza cuenta
+ * como sobredimensionada si CUALQUIER lado llega a 150 cm O si pesa 70 kg o
+ * mas por pieza (lo que se cumpla primero). Es carga de tarima/montacargas que
+ * la paqueteria no cobra con el minimo de API; debe cotizarse antes de cobrar.
+ */
+export const LADO_SOBREDIM_CM = 150;
+export const PESO_SOBREDIM_KG = 70;
+export function clasificaSobredimension(
+    l?: number | null, w?: number | null, h?: number | null, pesoPorPieza?: number | null,
+): { sobre: boolean; motivo: string } {
+    const maxLado = Math.max(Number(l) || 0, Number(w) || 0, Number(h) || 0);
+    const peso = Number(pesoPorPieza) || 0;
+    if (maxLado >= LADO_SOBREDIM_CM) return { sobre: true, motivo: `lado ${Math.round(maxLado)} cm (>=${LADO_SOBREDIM_CM} cm)` };
+    if (peso >= PESO_SOBREDIM_KG) return { sobre: true, motivo: `${peso.toFixed(1)} kg por pieza (>=${PESO_SOBREDIM_KG} kg)` };
+    return { sobre: false, motivo: '' };
+}
+
+/**
+ * Marca una guia como "requiere cotizacion manual" y levanta una excepcion de
+ * cobro (tipo 'pieza_sobredimensionada') que llega al panel de Excepciones de
+ * Cobro de Gerencia/Direccion. NO sella flete: el llamador deja el flete en 0
+ * (pendiente). Idempotente por order_reference 'SOBREDIM:<tracking>'. No lanza.
+ */
+export async function marcarGuiaRequiereCotizacion(
+    db: { query: (sql: string, params?: any[]) => Promise<any> },
+    packageId: number,
+    motivo: string,
+): Promise<void> {
+    try {
+        await asegurarColumna('packages', 'requiere_cotizacion_manual', 'BOOLEAN DEFAULT FALSE');
+        await asegurarColumna('packages', 'cotizacion_manual_motivo', 'TEXT');
+        const r = await db.query(
+            `UPDATE packages
+                SET requiere_cotizacion_manual = TRUE, cotizacion_manual_motivo = $2
+              WHERE id = $1
+            RETURNING tracking_internal, service_type::text AS svc, user_id, total_boxes,
+                      pkg_length AS l, COALESCE(width_cm, pkg_width) AS w,
+                      COALESCE(height_cm, pkg_height) AS h, weight`,
+            [packageId, motivo],
+        );
+        const p = r.rows[0];
+        if (!p) return;
+        const { ensureCobroExcepcionesTable } = await import('./cobroExcepciones');
+        await ensureCobroExcepcionesTable();
+        const ref = 'SOBREDIM:' + String(p.tracking_internal || packageId);
+        const detalle = {
+            motivo,
+            dims_cm: { l: p.l, w: p.w, h: p.h },
+            peso_kg: p.weight,
+            cajas: p.total_boxes,
+            nota: 'Cotizar el envio con la paqueteria antes de cobrar; el piso de API no cubre la pieza.',
+        };
+        await db.query(
+            `INSERT INTO cobro_excepciones
+               (tipo, order_reference, service_type, client_id, guias, carriers, detalle, order_status, estado)
+             VALUES ('pieza_sobredimensionada', $1, $2, $3, 1, 'Paquete Express', $4, 'pendiente_cotizacion', 'abierta')
+             ON CONFLICT (order_reference) DO NOTHING`,
+            [ref, p.svc, p.user_id || null, JSON.stringify(detalle)],
+        );
+        console.warn(`📦 [SOBREDIM][1262] guia ${p.tracking_internal} marcada requiere_cotizacion_manual (${motivo})`);
+    } catch (e: any) {
+        console.warn(`[sobredimension][1262] no pude marcar guia ${packageId}:`, e?.message);
     }
 }
 
@@ -6068,21 +6154,33 @@ export const assignDeliveryInstructions = async (req: Request, res: Response) =>
                                 const perBoxWeight = isRepackMaster
                                     ? Math.max(0.5, Number(d.weight) || 1)
                                     : Math.max(0.5, (Number(d.weight) || 1) / boxesRaw);
-                                const zip = nationalDeliveryZipMobile || d.zip;
-                                let perBox = 400; // fallback estándar ($400/caja)
-                                if (zip) {
-                                    const q = await quotePqtxClientPrice({
-                                        destZipCode: String(zip), packageCount: boxes,
-                                        weight: perBoxWeight, length: Number(d.l) || 30,
-                                        width: Number(d.w) || 30, height: Number(d.h) || 30,
-                                        // El origen es el CEDIS donde está la caja, no Monterrey
-                                        // por omisión: la tarifa de PQTX va por bandas de kilómetros.
-                                        packageId, userId,
-                                    });
-                                    if (q && q.available && Number(q.pricePerBox) > 0) perBox = Number(q.pricePerBox);
+                                // 📦 PIEZA SOBREDIMENSIONADA (tarea 1262): lado >= 150 cm
+                                // o peso >= 70 kg por pieza → la API cae al piso de $400
+                                // aunque el envío real cueste decenas de miles. No se sella
+                                // ese piso: se marca la guía "requiere cotización manual",
+                                // se levanta la excepción de cobro y el flete queda PENDIENTE.
+                                const sobreUM = clasificaSobredimension(Number(d.l), Number(d.w), Number(d.h), perBoxWeight);
+                                if (sobreUM.sobre) {
+                                    await marcarGuiaRequiereCotizacion(pool, Number(packageId), sobreUM.motivo);
+                                    shippingCostMxn = 0;
+                                    console.warn(`📦 [Última milla PQTX] Paquete ${packageId} sobredimensionado (${sobreUM.motivo}): flete pendiente de cotización manual`);
+                                } else {
+                                    const zip = nationalDeliveryZipMobile || d.zip;
+                                    let perBox = 400; // fallback estándar ($400/caja)
+                                    if (zip) {
+                                        const q = await quotePqtxClientPrice({
+                                            destZipCode: String(zip), packageCount: boxes,
+                                            weight: perBoxWeight, length: Number(d.l) || 30,
+                                            width: Number(d.w) || 30, height: Number(d.h) || 30,
+                                            // El origen es el CEDIS donde está la caja, no Monterrey
+                                            // por omisión: la tarifa de PQTX va por bandas de kilómetros.
+                                            packageId, userId,
+                                        });
+                                        if (q && q.available && Number(q.pricePerBox) > 0) perBox = Number(q.pricePerBox);
+                                    }
+                                    shippingCostMxn = perBox * boxes;
+                                    console.log(`🚚 [Última milla PQTX] Paquete ${packageId}${isRepackMaster ? ' (REPACK=1 caja física)' : ''}: ${boxes} caja(s) × $${perBox} = $${shippingCostMxn} MXN`);
                                 }
-                                shippingCostMxn = perBox * boxes;
-                                console.log(`🚚 [Última milla PQTX] Paquete ${packageId}${isRepackMaster ? ' (REPACK=1 caja física)' : ''}: ${boxes} caja(s) × $${perBox} = $${shippingCostMxn} MXN`);
                             } catch (qErr: any) {
                                 console.warn(`[Última milla PQTX] No se pudo precotizar paquete ${packageId}, usando $400/caja:`, qErr?.message);
                                 shippingCostMxn = shippingCostMxn > 0 ? shippingCostMxn : 400;
