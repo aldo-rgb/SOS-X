@@ -269,6 +269,7 @@ export default function PaymentOrdersHistoryPage() {
       const json = await res.json();
       const order = json.order || {};
       const items: any[] = Array.isArray(json.items) ? json.items : [];
+      const cb: any = json.cost_breakdown || {};
       const fmt = (n: any) => '$' + Number(n || 0).toLocaleString('es-MX', { minimumFractionDigits: 2 });
       const esc = (s: any) => String(s ?? '').replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c] as string));
       const hoy = new Date().toLocaleDateString('es-MX', { day: 'numeric', month: 'long', year: 'numeric' });
@@ -285,6 +286,30 @@ export default function PaymentOrdersHistoryPage() {
           <td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:right">${fmt(it.venta_mxn)}</td>
         </tr>`;
       }).join('');
+      // Desglose del total (tarea 1241): el PDF integraba la paquetería dentro
+      // del total y no se podía auditar. Aquí se separan los conceptos tal como
+      // los expone el backend en cost_breakdown, igual que el desglose de Cajito.
+      const esDhl = Number(cb.dhl_total_guias || 0) > 0 || items.some((it) => it.service_type === 'AA_DHL');
+      const lineasBd: string[] = [];
+      const bdRow = (k: string, v: string) => lineasBd.push(`<div class="bdr"><span class="bk">${esc(k)}</span><span class="bv">${v}</span></div>`);
+      if (esDhl) {
+        if (Number(cb.dhl_importacion)) bdRow('Importación', fmt(cb.dhl_importacion));
+        if (Number(cb.dhl_impuesto)) bdRow('Impuesto de aduana', fmt(cb.dhl_impuesto));
+        bdRow('Paquetería (última milla)', fmt(cb.dhl_paqueteria || 0));
+        if (Math.abs(Number(cb.dhl_ajuste) || 0) >= 0.5) bdRow('Ajuste', fmt(cb.dhl_ajuste));
+      } else {
+        if (Number(cb.pobox)) bdRow('Servicio', fmt(cb.pobox));
+        // Paquetería SIEMPRE visible, aunque sea 0 o "por cobrar" (es lo que pide auditoría).
+        bdRow('Paquetería (envío nacional)', cb.paqueteria_collect
+          ? ('Por cobrar' + (cb.paqueteria_carrier ? ' · ' + esc(cb.paqueteria_carrier) : ''))
+          : fmt(cb.paqueteria || 0));
+        if (Number(cb.gex)) bdRow('Seguro de envío (GEX)', fmt(cb.gex));
+        if (Number(cb.cargos_extra)) bdRow('Cargos extra', fmt(cb.cargos_extra));
+        if (Number(cb.descuento)) bdRow('Descuento', fmt(cb.descuento));
+        if (Math.abs(Number(cb.ajuste) || 0) >= 0.5) bdRow('Ajuste', fmt(cb.ajuste));
+      }
+      const desglose = `<div class="bd"><div class="bdt">Desglose del total</div>${lineasBd.join('')}
+<div class="bdr bdtot"><span class="bk">TOTAL A PAGAR</span><span class="bv">${fmt(r.amount)} ${esc(r.currency || 'MXN')}</span></div></div>`;
       const html = `<!doctype html><html><head><meta charset="utf-8"><title>Orden ${esc(ref)}</title>
 <style>@page{size:A4;margin:28px 36px}*{box-sizing:border-box}body{font-family:Arial,sans-serif;color:#222;font-size:12px}
 .h{display:flex;justify-content:space-between;align-items:center;border-bottom:3px solid #FF6B00;padding-bottom:10px;margin-bottom:16px}
@@ -294,7 +319,10 @@ export default function PaymentOrdersHistoryPage() {
 th{background:#f5f5f5;padding:7px 8px;text-align:left;font-size:10px;text-transform:uppercase;border-bottom:2px solid #FF6B00}
 th:last-child{text-align:right}.tot{background:#FFF8F0;font-weight:700;font-size:13px}.tot td{padding:9px 8px;border-top:2px solid #FF6B00}
 .pay{background:#F9FBF5;border:1px solid #C8E6C9;border-radius:8px;padding:12px;margin-top:14px;font-size:11px}
-.pay .row{margin-bottom:3px}.pay .k{color:#666;display:inline-block;min-width:110px}.foot{margin-top:18px;font-size:9px;color:#888;text-align:center}</style></head>
+.pay .row{margin-bottom:3px}.pay .k{color:#666;display:inline-block;min-width:110px}.foot{margin-top:18px;font-size:9px;color:#888;text-align:center}
+.bd{margin-top:14px;max-width:320px;margin-left:auto}.bdt{font-size:10px;text-transform:uppercase;color:#666;border-bottom:1px solid #eee;padding-bottom:4px;margin-bottom:4px}
+.bdr{display:flex;justify-content:space-between;padding:4px 0;font-size:12px}.bk{color:#555}.bv{font-weight:600;text-align:right}
+.bdtot{border-top:2px solid #FF6B00;margin-top:4px;padding-top:7px;font-size:13px;font-weight:800}.bdtot .bv{color:#E65100}</style></head>
 <body>
 <div class="h"><div class="logo">Entrega<span>X</span></div><div style="text-align:right;font-size:10px;color:#555">Monterrey, N.L., México<br>www.entregax.com</div></div>
 <div class="title"><h1>ORDEN DE PAGO / COTIZACIÓN</h1><div style="font-size:11px">Folio: <b>${esc(ref)}</b> &nbsp;·&nbsp; ${hoy}</div></div>
@@ -305,8 +333,8 @@ th:last-child{text-align:right}.tot{background:#FFF8F0;font-weight:700;font-size
   <div><span class="lbl">Estado: </span><span class="v">${esc(r.status_label || r.status || '-')}</span></div>
 </div>
 <table><thead><tr><th>Guía</th><th style="text-align:center">Peso</th><th style="text-align:center">Cajas</th><th style="text-align:right">Importe (MXN)</th></tr></thead>
-<tbody>${filas || `<tr><td colspan="4" style="padding:10px;color:#777">Sin desglose por guía.</td></tr>`}
-<tr class="tot"><td colspan="3" style="text-align:right">TOTAL A PAGAR:</td><td style="text-align:right;color:#E65100">${fmt(r.amount)} ${esc(r.currency || 'MXN')}</td></tr></tbody></table>
+<tbody>${filas || `<tr><td colspan="4" style="padding:10px;color:#777">Sin desglose por guía.</td></tr>`}</tbody></table>
+${desglose}
 ${(banco || clabe) ? `<div class="pay"><b>Datos de pago</b>
   ${banco ? `<div class="row"><span class="k">Banco:</span> ${esc(banco)}</div>` : ''}
   ${benef ? `<div class="row"><span class="k">Beneficiario:</span> ${esc(benef)}</div>` : ''}
