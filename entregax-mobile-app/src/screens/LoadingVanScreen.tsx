@@ -137,6 +137,14 @@ const normalizeScanCode = (rawCode: string): string => {
     .replace(/\s+/g, '')
     .toUpperCase();
 
+  // US-REPACK-#### (master de reempaque) YA es el código canónico y se escanea
+  // tal cual (local MTY sale sin etiqueta externa). Sin este guard, el fallback
+  // de más abajo toma "REPACK" como prefijo+código y devuelve "RE-PACK", que no
+  // existe en el sistema → "código no encontrado" al cargar (tarea 1271,
+  // TKT-2026-4313). El match canónico no lo agarra porque exige caracteres entre
+  // el prefijo "US" y el primer guión, y aquí el guión va pegado al prefijo.
+  if (/^US-REPACK-\d+$/.test(code)) return code;
+
   // Match canónico SOLO con prefijos de servicio conocidos Y guión presente.
   // Antes el regex era `[A-Z]{2,}-[A-Z0-9]{2,}` y para entrada
   // `AIR2610265SCHJM-040` agarraba `SCHJM-040` (5 letras seguidas + dash)
