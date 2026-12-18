@@ -2778,13 +2778,24 @@ export const assignAdvisorShipmentInstructions = async (req: Request, res: Respo
         // igual: cuando el front no mandaba costo, caía al fallback de $400/caja.
         // Por eso el mismo embarque salía en $0 si lo asignaba el cliente y con
         // flete si lo asignaba el asesor.
+        // La última milla de estos servicios se despacha por Paquete Express O
+        // por eVISA Prepagado (TDI Express foráneo sale mucho por eVISA). Antes
+        // solo se eximía paquete_express, así que una guía TDI Express asignada
+        // por eVISA a destino foráneo cobraba $400/caja de más aunque la última
+        // milla ya vaya incluida en la tarifa (TDI Express foráneo por eVISA
+        // cobraba flete nacional indebido). fleteDePqtxDeLaGuia ya exime TDI
+        // con cualquier carrier; este path se alinea. NO toca DHL: su eVISA
+        // prepagado ($400) es cobro real, pero su svc es AA_DHL (no entra aquí).
         const svc = String(info.rows[0]?.service_type || '').toUpperCase();
+        const ckUltimaMilla = String(carrierKey || '').toLowerCase();
+        const esCarrierUltimaMilla = ckUltimaMilla === 'paquete_express'
+          || ckUltimaMilla === 'evisa_pre' || ckUltimaMilla === 'evisapre';
         const pqtxIncluido = (svc === 'AIR_CHN_MX' || svc === 'TDI_EXPRESS' || isAir)
-          && String(carrierKey || '').toLowerCase() === 'paquete_express';
+          && esCarrierUltimaMilla;
         if (pqtxIncluido) {
           forceEvisaZero = true;   // fuerza national_shipping_cost = 0
           pqtxPerBox = 0;
-          console.log(`🛬 [Última milla incluida] ${uid} servicio=${svc || 'AIR'} carrier=paquete_express → sin cobro extra`);
+          console.log(`🛬 [Última milla incluida] ${uid} servicio=${svc || 'AIR'} carrier=${ckUltimaMilla} → sin cobro extra`);
         }
       }
 

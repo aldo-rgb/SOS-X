@@ -6128,7 +6128,24 @@ export const assignDeliveryInstructions = async (req: Request, res: Response) =>
                         const isPqtxPaid = carrierNorm === 'paqueteexpress' || carrierNorm === 'pqtx' || carrierNorm === 'paquetexpress';
                         // Por cobrar: nuestro flete es 0 pase lo que pase.
                         if (isCollectReq) shippingCostMxn = 0;
-                        if (isPqtxPaid && shippingCostMxn <= 0) {
+                        // 🛬 Última milla incluida (Aéreo China / TDI Express): la entrega
+                        // nacional ya va dentro de la tarifa aérea para estos servicios, sea
+                        // por Paquete Express o por eVISA Prepagado. No se cobra aparte
+                        // (TKT-2026-4266: TDX por eVISA a foráneo cobraba $400/caja de más).
+                        // DHL NO entra: su eVISA ($400) es cobro real y su service_type es
+                        // AA_DHL, no estos. Mismo criterio que fleteDePqtxDeLaGuia y el panel
+                        // del asesor.
+                        let ultimaMillaIncluidaAir = false;
+                        try {
+                            const svcUM = await pool.query(`SELECT UPPER(service_type::text) AS svc FROM packages WHERE id = $1`, [packageId]);
+                            const s = String(svcUM.rows[0]?.svc || '');
+                            ultimaMillaIncluidaAir = (s === 'AIR_CHN_MX' || s === 'TDI_EXPRESS' || s === 'TDI_AEREO');
+                        } catch {}
+                        if (ultimaMillaIncluidaAir && (isPqtxPaid || carrierNorm === 'evisapre')) {
+                            shippingCostMxn = 0;
+                            console.log(`🛬 [Última milla incluida] Paquete ${packageId} servicio aéreo/TDI carrier=${carrierNorm} → sin cobro de flete nacional`);
+                        }
+                        if (isPqtxPaid && shippingCostMxn <= 0 && !ultimaMillaIncluidaAir) {
                             try {
                                 const { quotePqtxClientPrice } = require('./paqueteExpressController');
                                 const dimsRes = await pool.query(
@@ -6191,7 +6208,7 @@ export const assignDeliveryInstructions = async (req: Request, res: Response) =>
                         // (carrier_service_options.price_label, ej. "$400") × número de cajas.
                         // Se SUMA al costo PO Box (no lo reemplaza).
                         const isEvisaPre = carrierNorm === 'evisapre';
-                        if (isEvisaPre) {
+                        if (isEvisaPre && !ultimaMillaIncluidaAir) {
                             const cfgEv = await pool.query(
                                 `SELECT price_label FROM carrier_service_options WHERE carrier_key = 'evisa_pre' LIMIT 1`
                             );
