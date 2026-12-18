@@ -1101,17 +1101,26 @@ export const advisorApplyWalletToOrder = async (req: Request, res: Response): Pr
     // se prueba primero advisor_payment_orders, que es el caso del botón del asesor.
     const source = String((req.body || {}).source || '').toLowerCase();
     const todas = veTodasLasOrdenes(req);
+    // OJO con las prioridades cuando NO llega `source` (app sin la OTA que lo
+    // manda): antes advisor_payment_orders quedaba con prio 2 y pobox_payments
+    // con prio 1, así que SIN source ganaba pobox_payments — justo al revés de
+    // lo que dice el comentario de arriba. Por eso el botón del asesor (que
+    // paga una advisor_payment_order) resolvía el MISMO id como la
+    // pobox_payments de OTRO cliente y devolvía 403 "no es de un cliente tuyo"
+    // (tarea 1183: apo 1307 de un cliente colisiona con la pobox 1307 de otro).
+    // Ahora sin source gana advisor_payment_orders (prio 1 < 2), que es el caso
+    // del botón del asesor; con source explícito cada rama gana la suya (prio 0).
     const r = await pool.query(
       `SELECT id, user_id, es_suyo FROM (
          SELECT pp2.id, pp2.user_id, (apo.advisor_id = $2) AS es_suyo,
-                CASE WHEN $3 = 'advisor' THEN 0 ELSE 2 END AS prio
+                CASE WHEN $3 = 'advisor' THEN 0 ELSE 1 END AS prio
            FROM advisor_payment_orders apo
            JOIN pobox_payments pp2 ON pp2.id = apo.pobox_payment_id
           WHERE apo.id = $1 AND ($3::text = '' OR $3 = 'advisor')
          UNION ALL
          SELECT pp.id, pp.user_id,
                 (COALESCE(u.advisor_id,0) = $2 OR COALESCE(u.referred_by_id,0) = $2) AS es_suyo,
-                CASE WHEN $3 = 'client' THEN 0 ELSE 1 END AS prio
+                CASE WHEN $3 = 'client' THEN 0 ELSE 2 END AS prio
            FROM pobox_payments pp JOIN users u ON u.id = pp.user_id
           WHERE pp.id = $1 AND ($3::text = '' OR $3 = 'client')
        ) q ORDER BY prio LIMIT 1`,
