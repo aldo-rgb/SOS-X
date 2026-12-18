@@ -88,6 +88,18 @@ export async function totalCanonicoDeOrden(
                      NULLIF(p.pobox_venta_usd, 0) * COALESCE(NULLIF(p.registered_exchange_rate, 0), NULLIF($2::numeric, 0), 1),
                      NULLIF(p.assigned_cost_mxn, 0),
                      0)
+            -- Aereo / TDI: el precio AUTORITATIVO es air_sale_price (USD) x TC,
+            -- igual que el desglose por guia del detalle de la orden. NO se usa
+            -- assigned_cost_mxn de primero: en estas guias se queda stale (p. ej.
+            -- un $400 de un flete que en aereo ya va dentro) y hacia que el TOTAL
+            -- guardado no cuadrara con la suma de renglones del desglose (tarea
+            -- 1272: una guia de $350 se contaba en $400). Solo se cae a
+            -- assigned_cost_mxn si no hay air_sale_price (p. ej. maestro sin sumar).
+            WHEN UPPER(p.service_type::text) IN ('AIR_CHN_MX', 'TDI_EXPRESS', 'TDI_AEREO')
+              THEN COALESCE(
+                     NULLIF(p.air_sale_price, 0) * COALESCE(NULLIF(p.registered_exchange_rate, 0), NULLIF($2::numeric, 0), 1),
+                     NULLIF(p.assigned_cost_mxn, 0),
+                     0)
             ELSE COALESCE(
                    NULLIF(p.assigned_cost_mxn, 0),
                    NULLIF(p.pobox_service_cost, 0),
