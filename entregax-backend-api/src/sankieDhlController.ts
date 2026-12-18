@@ -13,6 +13,10 @@
 //       1  Todo pagado en China (EntregaX no cobra; sale libre).
 //       2  Flete pagado en China (se cobra solo liberación/impuestos/envío nal).
 //       3  Cobrar todo: China indica un monto CERRADO a cobrar al cliente.
+//       4  Flete pagado; cobrar solo liberación/impuestos/envío nal Y ADEMÁS
+//          acreditar una ganancia a Sankie. Exige adjuntar la CN (credit note)
+//          y el monto a acreditar. OJO: el monto a acreditar SOLO se registra
+//          aquí; cómo se refleja en el corte/abono es decisión aparte.
 //
 // Lo que le debemos a Sankie = costo por caja × número de cajas. El panel suma
 // el total por moneda. Esto NO genera cobros al cliente ni mueve crédito: es
@@ -22,6 +26,7 @@
 import { Response } from 'express';
 import { pool } from './db';
 import { AuthRequest } from './authController';
+import { persistBase64ToS3, signS3UrlIfNeeded } from './s3Service';
 
 const EMAIL_SANKIE = 'china@entregax.com';          // mostrador de Sankie (da de alta guías)
 const EMAIL_SANKIE_CLIENTE = 'sankie@entregax.com'; // cuenta cliente S105 (recibe el saldo a favor)
@@ -75,7 +80,7 @@ const ensureTabla = async (): Promise<void> => {
       costo_por_caja        NUMERIC(12,2),
       moneda_costo          TEXT DEFAULT 'USD',
       debemos_sankie        NUMERIC(12,2),
-      supuesto              SMALLINT NOT NULL CHECK (supuesto IN (1, 2, 3)),
+      supuesto              SMALLINT NOT NULL CHECK (supuesto IN (1, 2, 3, 4)),
       monto_cobrar_cliente  NUMERIC(12,2),
       moneda_cobro          TEXT DEFAULT 'USD',
       cliente               TEXT,
@@ -87,6 +92,14 @@ const ensureTabla = async (): Promise<void> => {
     )`).catch(() => {});
   // Liga cada guía al corte que la saldó (fase 2).
   await pool.query(`ALTER TABLE sankie_dhl_deuda ADD COLUMN IF NOT EXISTS corte_id INTEGER`).catch(() => {});
+  // Supuesto 4 (tarea 974, cambio de JS): además de cobrar liberación/impuestos/
+  // envío nacional, acredita una ganancia a Sankie. Guarda el monto a acreditar,
+  // su moneda y la CN (credit note) que lo respalda. Se amplía el CHECK a 1..4.
+  await pool.query(`ALTER TABLE sankie_dhl_deuda DROP CONSTRAINT IF EXISTS sankie_dhl_deuda_supuesto_check`).catch(() => {});
+  await pool.query(`ALTER TABLE sankie_dhl_deuda ADD CONSTRAINT sankie_dhl_deuda_supuesto_chk CHECK (supuesto IN (1,2,3,4))`).catch(() => {});
+  await pool.query(`ALTER TABLE sankie_dhl_deuda ADD COLUMN IF NOT EXISTS monto_acreditar NUMERIC(12,2)`).catch(() => {});
+  await pool.query(`ALTER TABLE sankie_dhl_deuda ADD COLUMN IF NOT EXISTS moneda_acreditar TEXT DEFAULT 'USD'`).catch(() => {});
+  await pool.query(`ALTER TABLE sankie_dhl_deuda ADD COLUMN IF NOT EXISTS cn_url TEXT`).catch(() => {});
   // Cortes: cada vez que se salda un bloque de guías y se abona a S105.
   // La deuda vive en USD/MXN; el abono a la billetera (MXN) convierte el USD
   // con el tipo de cambio capturado al autorizar el corte.
@@ -131,8 +144,8 @@ export const crearGuiaDhlSankie = async (req: AuthRequest, res: Response): Promi
     const guia = String(b.guia_dhl || '').trim();
     if (!guia) return res.status(400).json({ error: 'Escribe el número de guía DHL.' });
     const supuesto = Number(b.supuesto);
-    if (![1, 2, 3].includes(supuesto)) {
-      return res.status(400).json({ error: 'Elige un supuesto válido: 1, 2 o 3.' });
+    if (![1, 2, 3, 4].includes(supuesto)) {
+      return res.status(400).json({ error: 'Elige un supuesto válido: 1, 2, 3 o 4.' });
     }
     const numCajas = b.num_cajas != null && Number(b.num_cajas) > 0 ? Math.floor(Number(b.num_cajas)) : null;
     const costoCaja = money(b.costo_por_caja);
@@ -150,16 +163,36 @@ export const crearGuiaDhlSankie = async (req: AuthRequest, res: Response): Promi
       }
       monedaCobro = moneda(b.moneda_cobro);
     }
+
+    // El supuesto 4 cobra lo mismo que el 2 (liberación/impuestos/envío nacional)
+    // y ADEMÁS acredita una ganancia a Sankie: exige el monto a acreditar y la CN
+    // (credit note) que lo respalda. La CN llega como data-URL y se guarda en S3.
+    let montoAcreditar: number | null = null;
+    let monedaAcreditar: string | null = null;
+    let cnUrl: string | null = null;
+    if (supuesto === 4) {
+      montoAcreditar = money(b.monto_acreditar);
+      if (montoAcreditar == null) {
+        return res.status(400).json({ error: 'El supuesto 4 necesita el monto a acreditar a Sankie.' });
+      }
+      monedaAcreditar = moneda(b.moneda_acreditar);
+      const cnRaw = String(b.cn_file || b.cn_url || '').trim();
+      if (!cnRaw) {
+        return res.status(400).json({ error: 'El supuesto 4 necesita adjuntar la CN (credit note).' });
+      }
+      cnUrl = (await persistBase64ToS3(cnRaw, 'sankie-dhl/cn')) || cnRaw;
+    }
     const quien = Number((req as any).user?.userId || (req as any).user?.id) || null;
 
     const r = await pool.query(
       `INSERT INTO sankie_dhl_deuda
          (guia_dhl, num_cajas, costo_por_caja, moneda_costo, debemos_sankie, supuesto,
-          monto_cobrar_cliente, moneda_cobro, cliente, nota, set_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+          monto_cobrar_cliente, moneda_cobro, monto_acreditar, moneda_acreditar, cn_url, cliente, nota, set_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
        RETURNING id`,
       [guia, numCajas, costoCaja, monedaCosto, debemos, supuesto,
-       montoCobrar, monedaCobro, String(b.cliente || '').trim() || null, String(b.nota || '').trim() || null, quien]
+       montoCobrar, monedaCobro, montoAcreditar, monedaAcreditar, cnUrl,
+       String(b.cliente || '').trim() || null, String(b.nota || '').trim() || null, quien]
     );
     return res.json({
       success: true,
@@ -187,11 +220,16 @@ export const listarGuiasDhlSankie = async (req: AuthRequest, res: Response): Pro
     await ensureTabla();
     const r = await pool.query(
       `SELECT id, guia_dhl, num_cajas, costo_por_caja, moneda_costo, debemos_sankie,
-              supuesto, monto_cobrar_cliente, moneda_cobro, cliente, nota, saldada, corte_id,
+              supuesto, monto_cobrar_cliente, moneda_cobro,
+              monto_acreditar, moneda_acreditar, cn_url, cliente, nota, saldada, corte_id,
               TO_CHAR(created_at AT TIME ZONE 'America/Monterrey', 'YYYY-MM-DD HH24:MI') AS registrado
          FROM sankie_dhl_deuda
         ORDER BY created_at DESC
         LIMIT 500`);
+    // El bucket es privado: la CN se firma antes de devolverla (si no, da AccessDenied).
+    for (const row of r.rows) {
+      if (row.cn_url) row.cn_url = await signS3UrlIfNeeded(row.cn_url);
+    }
     // Total de lo que le debemos a Sankie, por moneda, sin contar las saldadas.
     const tot = await pool.query(
       `SELECT moneda_costo AS moneda, COALESCE(SUM(debemos_sankie), 0)::numeric AS total, COUNT(*)::int AS guias

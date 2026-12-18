@@ -141,6 +141,11 @@ export default function DashboardCounterStaff() {
   const [sdSupuesto, setSdSupuesto] = useState<number | null>(null);
   const [sdMontoCobrar, setSdMontoCobrar] = useState('');
   const [sdMonedaCobro, setSdMonedaCobro] = useState('USD');
+  // Supuesto 4 (tarea 974): acreditar ganancia a Sankie con su CN (credit note).
+  const [sdMontoAcreditar, setSdMontoAcreditar] = useState('');
+  const [sdMonedaAcreditar, setSdMonedaAcreditar] = useState('USD');
+  const [sdCnFile, setSdCnFile] = useState('');
+  const [sdCnNombre, setSdCnNombre] = useState('');
   const [sdCliente, setSdCliente] = useState('');
   const [sdNota, setSdNota] = useState('');
   const [sankieBusy, setSankieBusy] = useState(false);
@@ -304,8 +309,10 @@ export default function DashboardCounterStaff() {
   };
   const guardarGuiaSankie = async () => {
     if (!sdGuia.trim()) { showNotification('Escribe el número de guía DHL.', 'warning'); return; }
-    if (!sdSupuesto) { showNotification('Elige un supuesto (1, 2 o 3).', 'warning'); return; }
+    if (!sdSupuesto) { showNotification('Elige un supuesto (1, 2, 3 o 4).', 'warning'); return; }
     if (sdSupuesto === 3 && !(Number(sdMontoCobrar) > 0)) { showNotification('El supuesto 3 necesita el monto a cobrar al cliente.', 'warning'); return; }
+    if (sdSupuesto === 4 && !(Number(sdMontoAcreditar) > 0)) { showNotification('El supuesto 4 necesita el monto a acreditar a Sankie.', 'warning'); return; }
+    if (sdSupuesto === 4 && !sdCnFile) { showNotification('El supuesto 4 necesita adjuntar la CN (credit note).', 'warning'); return; }
     setSankieBusy(true);
     try {
       const r = await api.post('/sankie/dhl-deuda', {
@@ -316,12 +323,16 @@ export default function DashboardCounterStaff() {
         supuesto: sdSupuesto,
         monto_cobrar_cliente: sdSupuesto === 3 ? Number(sdMontoCobrar) : undefined,
         moneda_cobro: sdMonedaCobro,
+        monto_acreditar: sdSupuesto === 4 ? Number(sdMontoAcreditar) : undefined,
+        moneda_acreditar: sdMonedaAcreditar,
+        cn_file: sdSupuesto === 4 ? sdCnFile : undefined,
         cliente: sdCliente,
         nota: sdNota,
       });
       showNotification(r.data?.mensaje || 'Guía registrada.', 'success');
       cargarSankieRecientes();
-      setSdGuia(''); setSdCajas(''); setSdCostoCaja(''); setSdSupuesto(null); setSdMontoCobrar(''); setSdCliente(''); setSdNota('');
+      setSdGuia(''); setSdCajas(''); setSdCostoCaja(''); setSdSupuesto(null); setSdMontoCobrar('');
+      setSdMontoAcreditar(''); setSdCnFile(''); setSdCnNombre(''); setSdCliente(''); setSdNota('');
     } catch (e: any) {
       showNotification(e?.response?.data?.error || 'No se pudo registrar.', 'error');
     } finally {
@@ -1264,6 +1275,7 @@ export default function DashboardCounterStaff() {
             { n: 1, txt: 'Todo pagado en China (no se cobra)' },
             { n: 2, txt: 'Flete pagado; cobrar solo liberación / impuestos / envío nacional' },
             { n: 3, txt: 'Cobrar todo (monto cerrado que ya incluye todo)' },
+            { n: 4, txt: 'Flete pagado; cobrar liberación / impuestos / envío nacional y acreditar ganancia Sankie' },
           ].map(op => (
             <Button key={op.n} fullWidth variant={sdSupuesto === op.n ? 'contained' : 'outlined'} onClick={() => setSdSupuesto(op.n)}
               sx={{ justifyContent: 'flex-start', textTransform: 'none', mb: 0.75,
@@ -1282,6 +1294,30 @@ export default function DashboardCounterStaff() {
             </Box>
           )}
 
+          {sdSupuesto === 4 && (
+            <Box sx={{ mt: 0.5, mb: 0.5 }}>
+              <Box sx={{ display: 'flex', gap: 1, mb: 1, alignItems: 'center' }}>
+                <TextField size="small" type="number" label="Monto a acreditar a Sankie" value={sdMontoAcreditar} onChange={e => setSdMontoAcreditar(e.target.value)} sx={{ flex: 1 }} />
+                {['USD', 'MXN'].map(m => (
+                  <Button key={m} size="small" variant={sdMonedaAcreditar === m ? 'contained' : 'outlined'} onClick={() => setSdMonedaAcreditar(m)}
+                    sx={{ minWidth: 56, ...(sdMonedaAcreditar === m ? { bgcolor: '#C0392B', '&:hover': { bgcolor: '#922B21' } } : { borderColor: '#C0392B', color: '#C0392B' }) }}>{m}</Button>
+                ))}
+              </Box>
+              <Button component="label" size="small" variant={sdCnFile ? 'contained' : 'outlined'} fullWidth
+                sx={{ textTransform: 'none', ...(sdCnFile ? { bgcolor: '#C0392B', '&:hover': { bgcolor: '#922B21' } } : { borderColor: '#C0392B', color: '#C0392B' }) }}>
+                {sdCnFile ? `CN adjunta: ${sdCnNombre}` : 'Adjuntar CN (credit note)'}
+                <input hidden type="file" accept="image/*,application/pdf"
+                  onChange={e => {
+                    const f = e.target.files?.[0];
+                    if (!f) return;
+                    const reader = new FileReader();
+                    reader.onload = () => { setSdCnFile(String(reader.result || '')); setSdCnNombre(f.name); };
+                    reader.readAsDataURL(f);
+                  }} />
+              </Button>
+            </Box>
+          )}
+
           <Box sx={{ display: 'flex', gap: 1, mt: 1 }}>
             <TextField size="small" label="Cliente / casillero (opcional)" value={sdCliente} onChange={e => setSdCliente(e.target.value)} sx={{ flex: 1 }} />
             <TextField size="small" label="Nota / DN (opcional)" value={sdNota} onChange={e => setSdNota(e.target.value)} sx={{ flex: 1 }} />
@@ -1293,9 +1329,13 @@ export default function DashboardCounterStaff() {
               <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 0.5 }}>Guías registradas</Typography>
               <List dense>
                 {sankieRecientes.slice(0, 15).map((c) => (
-                  <ListItem key={c.id} disableGutters>
+                  <ListItem key={c.id} disableGutters
+                    secondaryAction={c.cn_url ? (
+                      <Button size="small" href={c.cn_url} target="_blank" rel="noopener"
+                        sx={{ textTransform: 'none', color: '#C0392B' }}>Ver CN</Button>
+                    ) : undefined}>
                     <ListItemText
-                      primary={`${c.guia_dhl} — Supuesto ${c.supuesto}${c.debemos_sankie ? ` · debemos ${c.moneda_costo} ${Number(c.debemos_sankie).toFixed(2)}` : ''}${c.saldada ? ' (saldada)' : ''}`}
+                      primary={`${c.guia_dhl} — Supuesto ${c.supuesto}${c.debemos_sankie ? ` · debemos ${c.moneda_costo} ${Number(c.debemos_sankie).toFixed(2)}` : ''}${c.monto_acreditar ? ` · acredita ${c.moneda_acreditar} ${Number(c.monto_acreditar).toFixed(2)}` : ''}${c.saldada ? ' (saldada)' : ''}`}
                       secondary={`${c.num_cajas ? c.num_cajas + ' caja(s) · ' : ''}${c.cliente || ''}${c.cliente ? ' · ' : ''}${c.registrado || ''}`}
                     />
                   </ListItem>
