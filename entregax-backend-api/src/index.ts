@@ -16619,6 +16619,22 @@ async function ensureRequiredColumns() {
         description = EXCLUDED.description,
         icon        = EXCLUDED.icon
     `);
+    // Sembrar panel de Excepciones de Cobro. La pantalla y el permiso de panel
+    // ('cobro_excepciones') existían, pero el panel NUNCA se sembró en esta
+    // tabla, así que /panels/me no lo devolvía y el menú del front —que lee de
+    // ese endpoint— no podía mostrárselo a quien tenía el permiso. Servicio a
+    // Cliente recibía la alerta pero el menú no abría la pantalla para validar
+    // (tarea 1243). Sin prefijo cs_/admin_/ops_ a propósito: es un item propio
+    // del menú, no un subpanel de Herramientas.
+    await pool.query(`
+      INSERT INTO admin_panels (panel_key, panel_name, category, icon, description, is_active, sort_order)
+      VALUES ('cobro_excepciones', 'Excepciones de Cobro', 'customer_service', 'ReportProblem', 'Órdenes con posible fuga de cobro para revisar y validar', TRUE, 16)
+      ON CONFLICT (panel_key) DO UPDATE SET
+        panel_name  = EXCLUDED.panel_name,
+        description = EXCLUDED.description,
+        icon        = EXCLUDED.icon,
+        is_active   = TRUE
+    `);
     // Sembrar panel de Contabilidad en admin_panels si no existe
     await pool.query(`
       INSERT INTO admin_panels (panel_key, panel_name, category, icon, description, is_active, sort_order)

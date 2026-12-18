@@ -849,6 +849,15 @@ function App() {
         return role !== '' && role !== 'client' && role !== 'counter_staff';
       }
 
+      // Excepciones de Cobro: además de los roles de gerencia que ya la ven por
+      // rol, la muestra a CUALQUIERA con el permiso de panel concedido —Servicio
+      // a Cliente (Yliana, Ricardo, Ángel) lo tiene para revisar las alertas—.
+      // Sin esto recibían el aviso pero el menú no les abría la pantalla y no
+      // podían llegar a validarlas (tarea 1243).
+      if (item.key === 'cobroExcepciones' && userPanelPermissions['cobro_excepciones']) {
+        return true;
+      }
+
       // super_admin ve todo
       if (role === 'super_admin') {
         return true;
