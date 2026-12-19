@@ -15,7 +15,10 @@ import {
   Table, TableHead, TableBody, TableRow, TableCell, Chip, Checkbox,
   Dialog, DialogTitle, DialogContent, DialogActions, InputAdornment, Divider, Tooltip,
 } from '@mui/material';
-import { Refresh as RefreshIcon, Payments as PaymentsIcon } from '@mui/icons-material';
+import {
+  Refresh as RefreshIcon, Payments as PaymentsIcon,
+  CheckCircle as CheckCircleIcon, Cancel as CancelIcon, Visibility as VisibilityIcon,
+} from '@mui/icons-material';
 import axios from 'axios';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3001';
@@ -26,6 +29,8 @@ interface Guia {
   id: number; guia_dhl: string; num_cajas: number | null; costo_por_caja: number | null;
   moneda_costo: string; debemos_sankie: number | null; supuesto: number;
   monto_cobrar_cliente: number | null; moneda_cobro: string | null;
+  monto_acreditar: number | null; moneda_acreditar: string | null; cn_url: string | null;
+  estado: string; revisado_nombre: string | null; revisado: string | null; motivo_rechazo: string | null;
   cliente: string | null; nota: string | null; saldada: boolean; corte_id: number | null;
   registrado: string;
 }
@@ -40,9 +45,19 @@ const SUPUESTO_LABEL: Record<number, string> = {
   1: 'Todo pagado en China',
   2: 'Flete pagado (cobrar liberación)',
   3: 'Cobrar todo',
+  4: 'Flete pagado + acreditar ganancia Sankie',
 };
 const fmt = (n: number | null | undefined, cur = '') =>
   `${cur ? cur + ' ' : ''}${(Number(n) || 0).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+// Lo que una guía aporta a un bucket de moneda: costo por cajas + ganancia a
+// acreditar (supuesto 4), cada uno en SU moneda.
+const aporte = (g: Guia, mon: 'USD' | 'MXN') => {
+  let s = 0;
+  if (g.debemos_sankie != null && (g.moneda_costo || 'USD') === mon) s += Number(g.debemos_sankie) || 0;
+  if (g.monto_acreditar != null && (g.moneda_acreditar || 'USD') === mon) s += Number(g.monto_acreditar) || 0;
+  return s;
+};
+const tieneSaldo = (g: Guia) => g.debemos_sankie != null || g.monto_acreditar != null;
 
 export default function SankieDebtPage() {
   const [loading, setLoading] = useState(true);
@@ -59,8 +74,13 @@ export default function SankieDebtPage() {
   const [nota, setNota] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const pendientes = useMemo(() => guias.filter(g => !g.saldada && g.debemos_sankie != null), [guias]);
+  const porRevisar = useMemo(() => guias.filter(g => !g.saldada && g.estado === 'pendiente'), [guias]);
+  const rechazadas = useMemo(() => guias.filter(g => !g.saldada && g.estado === 'rechazada'), [guias]);
+  const pendientes = useMemo(() => guias.filter(g => !g.saldada && g.estado === 'aceptada' && tieneSaldo(g)), [guias]);
   const saldadas = useMemo(() => guias.filter(g => g.saldada), [guias]);
+  const [rechazoOpen, setRechazoOpen] = useState<Guia | null>(null);
+  const [motivoRechazo, setMotivoRechazo] = useState('');
+  const [revisando, setRevisando] = useState<number | null>(null);
 
   const cargar = useCallback(async () => {
     setLoading(true); setError('');
@@ -73,8 +93,8 @@ export default function SankieDebtPage() {
       setGuias(gs);
       setTotales(dRes.data?.totales || []);
       setCortes(cRes.data?.cortes || []);
-      // Por default, todas las pendientes seleccionadas para el corte.
-      setSel(new Set(gs.filter(g => !g.saldada && g.debemos_sankie != null).map(g => g.id)));
+      // Por default, todas las aceptadas con saldo seleccionadas para el corte.
+      setSel(new Set(gs.filter(g => !g.saldada && g.estado === 'aceptada' && tieneSaldo(g)).map(g => g.id)));
     } catch (e: any) {
       setError(e?.response?.data?.error || 'No pude cargar la deuda de Sankie.');
     } finally {
@@ -92,10 +112,24 @@ export default function SankieDebtPage() {
   };
 
   const seleccionadas = useMemo(() => pendientes.filter(g => sel.has(g.id)), [pendientes, sel]);
-  const subUsd = useMemo(() => seleccionadas.filter(g => g.moneda_costo === 'USD').reduce((s, g) => s + (Number(g.debemos_sankie) || 0), 0), [seleccionadas]);
-  const subMxn = useMemo(() => seleccionadas.filter(g => g.moneda_costo !== 'USD').reduce((s, g) => s + (Number(g.debemos_sankie) || 0), 0), [seleccionadas]);
+  const subUsd = useMemo(() => seleccionadas.reduce((s, g) => s + aporte(g, 'USD'), 0), [seleccionadas]);
+  const subMxn = useMemo(() => seleccionadas.reduce((s, g) => s + aporte(g, 'MXN'), 0), [seleccionadas]);
   const tcNum = Number(tc) || 0;
   const abonoPreview = subMxn + (subUsd > 0 ? subUsd * tcNum : 0);
+
+  const revisar = async (g: Guia, estado: 'aceptada' | 'rechazada', motivo?: string) => {
+    setRevisando(g.id); setError(''); setOk('');
+    try {
+      await axios.patch(`${API_URL}/api/sankie/dhl-deuda/${g.id}/revision`, { estado, motivo }, auth());
+      setOk(estado === 'aceptada' ? `Guía ${g.guia_dhl} aceptada.` : `Guía ${g.guia_dhl} rechazada.`);
+      setRechazoOpen(null); setMotivoRechazo('');
+      await cargar();
+    } catch (e: any) {
+      setError(e?.response?.data?.error || 'No pude guardar la revisión.');
+    } finally {
+      setRevisando(null);
+    }
+  };
 
   const hacerCorte = async () => {
     setBusy(true); setError(''); setOk('');
@@ -147,6 +181,83 @@ export default function SankieDebtPage() {
         ))}
       </Box>
 
+      {/* Por revisar — Leidy/JC aceptan o rechazan lo que sube Sankie */}
+      <Paper sx={{ p: 2, mb: 3, borderLeft: '4px solid #ED6C02' }}>
+        <Typography sx={{ fontWeight: 700, mb: 1 }}>
+          Por revisar ({porRevisar.length})
+        </Typography>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+          Lo que subió Sankie y aún no se valida. Solo lo que aceptes entra al corte.
+        </Typography>
+        {porRevisar.length === 0 ? (
+          <Alert severity="success">No hay capturas por revisar.</Alert>
+        ) : (
+          <Box sx={{ overflowX: 'auto' }}>
+            <Table size="small">
+              <TableHead>
+                <TableRow>
+                  <TableCell>Guía DHL</TableCell>
+                  <TableCell>Supuesto</TableCell>
+                  <TableCell align="right">Le debemos</TableCell>
+                  <TableCell align="right">Acreditar</TableCell>
+                  <TableCell>CN</TableCell>
+                  <TableCell>Cliente</TableCell>
+                  <TableCell>Registrada</TableCell>
+                  <TableCell align="center">Revisión</TableCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {porRevisar.map(g => (
+                  <TableRow key={g.id} hover>
+                    <TableCell sx={{ fontWeight: 600 }}>{g.guia_dhl}</TableCell>
+                    <TableCell>
+                      <Tooltip title={SUPUESTO_LABEL[g.supuesto] || ''}>
+                        <Chip size="small" label={`S${g.supuesto}`} />
+                      </Tooltip>
+                    </TableCell>
+                    <TableCell align="right">{g.debemos_sankie != null ? fmt(g.debemos_sankie, g.moneda_costo) : '—'}</TableCell>
+                    <TableCell align="right">{g.monto_acreditar != null ? fmt(g.monto_acreditar, g.moneda_acreditar || 'USD') : '—'}</TableCell>
+                    <TableCell>
+                      {g.cn_url
+                        ? <Tooltip title="Ver CN"><Button size="small" startIcon={<VisibilityIcon />} href={g.cn_url} target="_blank" rel="noopener">CN</Button></Tooltip>
+                        : '—'}
+                    </TableCell>
+                    <TableCell>{g.cliente || '—'}</TableCell>
+                    <TableCell>{g.registrado}</TableCell>
+                    <TableCell align="center">
+                      <Box sx={{ display: 'flex', gap: 1, justifyContent: 'center' }}>
+                        <Button
+                          size="small" variant="contained" color="success"
+                          startIcon={<CheckCircleIcon />} disabled={revisando === g.id}
+                          onClick={() => revisar(g, 'aceptada')}
+                        >Aceptar</Button>
+                        <Button
+                          size="small" variant="outlined" color="error"
+                          startIcon={<CancelIcon />} disabled={revisando === g.id}
+                          onClick={() => { setRechazoOpen(g); setMotivoRechazo(''); }}
+                        >Rechazar</Button>
+                      </Box>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </Box>
+        )}
+        {rechazadas.length > 0 && (
+          <Box sx={{ mt: 2 }}>
+            <Typography variant="body2" sx={{ fontWeight: 700, color: '#C62828', mb: 0.5 }}>
+              Rechazadas ({rechazadas.length})
+            </Typography>
+            {rechazadas.map(g => (
+              <Typography key={g.id} variant="caption" display="block" color="text.secondary">
+                {g.guia_dhl} — {g.motivo_rechazo || 'sin motivo'}{g.revisado_nombre ? ` (${g.revisado_nombre})` : ''}
+              </Typography>
+            ))}
+          </Box>
+        )}
+      </Paper>
+
       {/* Guías pendientes */}
       <Paper sx={{ p: 2, mb: 3 }}>
         <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1, flexWrap: 'wrap', gap: 1 }}>
@@ -179,6 +290,7 @@ export default function SankieDebtPage() {
                   <TableCell align="right">Cajas</TableCell>
                   <TableCell align="right">Costo/caja</TableCell>
                   <TableCell align="right">Le debemos</TableCell>
+                  <TableCell align="right">Acreditar (S4)</TableCell>
                   <TableCell>Supuesto</TableCell>
                   <TableCell>Cliente</TableCell>
                   <TableCell>Registrada</TableCell>
@@ -193,7 +305,8 @@ export default function SankieDebtPage() {
                     <TableCell sx={{ fontWeight: 600 }}>{g.guia_dhl}</TableCell>
                     <TableCell align="right">{g.num_cajas ?? '—'}</TableCell>
                     <TableCell align="right">{g.costo_por_caja != null ? fmt(g.costo_por_caja, g.moneda_costo) : '—'}</TableCell>
-                    <TableCell align="right" sx={{ fontWeight: 700 }}>{fmt(g.debemos_sankie, g.moneda_costo)}</TableCell>
+                    <TableCell align="right" sx={{ fontWeight: 700 }}>{g.debemos_sankie != null ? fmt(g.debemos_sankie, g.moneda_costo) : '—'}</TableCell>
+                    <TableCell align="right" sx={{ fontWeight: 700, color: '#6A1B9A' }}>{g.monto_acreditar != null ? fmt(g.monto_acreditar, g.moneda_acreditar || 'USD') : '—'}</TableCell>
                     <TableCell>
                       <Tooltip title={SUPUESTO_LABEL[g.supuesto] || ''}>
                         <Chip size="small" label={`S${g.supuesto}`} />
@@ -280,6 +393,32 @@ export default function SankieDebtPage() {
           </Box>
         </Paper>
       )}
+
+      {/* Diálogo de rechazo */}
+      <Dialog open={!!rechazoOpen} onClose={() => revisando == null && setRechazoOpen(null)} maxWidth="xs" fullWidth>
+        <DialogTitle>Rechazar guía {rechazoOpen?.guia_dhl}</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+            No entrará al corte. Escribe por qué la rechazas (lo verá el mostrador de Sankie).
+          </Typography>
+          <TextField
+            label="Motivo del rechazo"
+            value={motivoRechazo}
+            onChange={e => setMotivoRechazo(e.target.value)}
+            fullWidth size="small" multiline minRows={2} autoFocus
+          />
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setRechazoOpen(null)} disabled={revisando != null}>Cancelar</Button>
+          <Button
+            variant="contained" color="error"
+            disabled={revisando != null || !motivoRechazo.trim()}
+            onClick={() => rechazoOpen && revisar(rechazoOpen, 'rechazada', motivoRechazo.trim())}
+          >
+            {revisando != null ? 'Guardando…' : 'Rechazar'}
+          </Button>
+        </DialogActions>
+      </Dialog>
 
       {/* Diálogo de corte */}
       <Dialog open={corteOpen} onClose={() => !busy && setCorteOpen(false)} maxWidth="sm" fullWidth>

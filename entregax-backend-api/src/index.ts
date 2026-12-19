@@ -766,6 +766,7 @@ import {
   marcarSaldadaDhlSankie,
   listarCortesDhlSankie,
   hacerCorteDhlSankie,
+  revisarGuiaDhlSankie,
 } from './sankieDhlController';
 import {
   abrirCorreccion,
@@ -8248,6 +8249,10 @@ app.put('/api/admin/promo-activacion', authenticateToken, requireMinLevel(ROLES.
 app.post('/api/sankie/dhl-deuda', authenticateToken, crearGuiaDhlSankie);
 app.get('/api/sankie/dhl-deuda', authenticateToken, listarGuiasDhlSankie);
 app.patch('/api/sankie/dhl-deuda/:id/saldada', authenticateToken, marcarSaldadaDhlSankie);
+// Revisión (Leidy/JC): aceptar o rechazar lo que sube Sankie. Solo lo aceptado
+// entra al corte. Mismo gate que el corte: rol admin+ o módulo sankie_deuda.
+app.patch('/api/sankie/dhl-deuda/:id/revision', authenticateToken,
+  requireMinLevelOrModule(ROLES.ADMIN, 'admin_mx_cedis', 'sankie_deuda'), revisarGuiaDhlSankie);
 // Fase 2 (admin): historial de cortes y ejecutar corte + abono a S105.
 // El corte requiere rol admin+ o el permiso de módulo admin_mx_cedis/sankie_deuda.
 app.get('/api/sankie/dhl-deuda/cortes', authenticateToken,

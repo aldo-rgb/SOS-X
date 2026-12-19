@@ -100,6 +100,17 @@ const ensureTabla = async (): Promise<void> => {
   await pool.query(`ALTER TABLE sankie_dhl_deuda ADD COLUMN IF NOT EXISTS monto_acreditar NUMERIC(12,2)`).catch(() => {});
   await pool.query(`ALTER TABLE sankie_dhl_deuda ADD COLUMN IF NOT EXISTS moneda_acreditar TEXT DEFAULT 'USD'`).catch(() => {});
   await pool.query(`ALTER TABLE sankie_dhl_deuda ADD COLUMN IF NOT EXISTS cn_url TEXT`).catch(() => {});
+  // Revisión de lo que sube Sankie (tarea 974, pedido de JS c2525/c2526): Leidy y
+  // JC ven cada captura y la ACEPTAN o RECHAZAN. Solo lo ACEPTADO entra al corte.
+  // Lo ya capturado antes de este flujo se da por aceptado (no se estanca deuda
+  // vieja); de aquí en adelante toda captura nueva nace 'pendiente'.
+  await pool.query(`ALTER TABLE sankie_dhl_deuda ADD COLUMN IF NOT EXISTS estado TEXT`).catch(() => {});
+  await pool.query(`UPDATE sankie_dhl_deuda SET estado = 'aceptada' WHERE estado IS NULL`).catch(() => {});
+  await pool.query(`ALTER TABLE sankie_dhl_deuda ALTER COLUMN estado SET DEFAULT 'pendiente'`).catch(() => {});
+  await pool.query(`ALTER TABLE sankie_dhl_deuda ADD COLUMN IF NOT EXISTS revisado_por INTEGER`).catch(() => {});
+  await pool.query(`ALTER TABLE sankie_dhl_deuda ADD COLUMN IF NOT EXISTS revisado_nombre TEXT`).catch(() => {});
+  await pool.query(`ALTER TABLE sankie_dhl_deuda ADD COLUMN IF NOT EXISTS revisado_at TIMESTAMPTZ`).catch(() => {});
+  await pool.query(`ALTER TABLE sankie_dhl_deuda ADD COLUMN IF NOT EXISTS motivo_rechazo TEXT`).catch(() => {});
   // Cortes: cada vez que se salda un bloque de guías y se abona a S105.
   // La deuda vive en USD/MXN; el abono a la billetera (MXN) convierte el USD
   // con el tipo de cambio capturado al autorizar el corte.
@@ -222,6 +233,8 @@ export const listarGuiasDhlSankie = async (req: AuthRequest, res: Response): Pro
       `SELECT id, guia_dhl, num_cajas, costo_por_caja, moneda_costo, debemos_sankie,
               supuesto, monto_cobrar_cliente, moneda_cobro,
               monto_acreditar, moneda_acreditar, cn_url, cliente, nota, saldada, corte_id,
+              COALESCE(estado, 'aceptada') AS estado, revisado_nombre, motivo_rechazo,
+              TO_CHAR(revisado_at AT TIME ZONE 'America/Monterrey', 'YYYY-MM-DD HH24:MI') AS revisado,
               TO_CHAR(created_at AT TIME ZONE 'America/Monterrey', 'YYYY-MM-DD HH24:MI') AS registrado
          FROM sankie_dhl_deuda
         ORDER BY created_at DESC
@@ -230,13 +243,24 @@ export const listarGuiasDhlSankie = async (req: AuthRequest, res: Response): Pro
     for (const row of r.rows) {
       if (row.cn_url) row.cn_url = await signS3UrlIfNeeded(row.cn_url);
     }
-    // Total de lo que le debemos a Sankie, por moneda, sin contar las saldadas.
+    // Total de lo que le debemos a Sankie, por moneda, SOLO lo aceptado y sin
+    // saldar. Incluye el costo por cajas (moneda_costo) Y la ganancia a acreditar
+    // del supuesto 4 (moneda_acreditar), cada uno en su propia moneda.
     const tot = await pool.query(
-      `SELECT moneda_costo AS moneda, COALESCE(SUM(debemos_sankie), 0)::numeric AS total, COUNT(*)::int AS guias
-         FROM sankie_dhl_deuda
-        WHERE saldada = FALSE AND debemos_sankie IS NOT NULL
-        GROUP BY moneda_costo
-        ORDER BY moneda_costo`);
+      `SELECT moneda, SUM(total)::numeric AS total, SUM(guias)::int AS guias FROM (
+         SELECT moneda_costo AS moneda, COALESCE(SUM(debemos_sankie), 0)::numeric AS total, COUNT(*)::int AS guias
+           FROM sankie_dhl_deuda
+          WHERE saldada = FALSE AND debemos_sankie IS NOT NULL AND COALESCE(estado,'aceptada') = 'aceptada'
+          GROUP BY moneda_costo
+         UNION ALL
+         SELECT moneda_acreditar AS moneda, COALESCE(SUM(monto_acreditar), 0)::numeric AS total, 0 AS guias
+           FROM sankie_dhl_deuda
+          WHERE saldada = FALSE AND monto_acreditar IS NOT NULL AND COALESCE(estado,'aceptada') = 'aceptada'
+          GROUP BY moneda_acreditar
+       ) q
+       GROUP BY moneda
+       HAVING SUM(total) > 0
+       ORDER BY moneda`);
     return res.json({ success: true, guias: r.rows, totales: tot.rows });
   } catch (e: any) {
     console.error('[sankie-dhl listar]', e?.message);
@@ -260,6 +284,46 @@ export const marcarSaldadaDhlSankie = async (req: AuthRequest, res: Response): P
   } catch (e: any) {
     console.error('[sankie-dhl saldada]', e?.message);
     return res.status(500).json({ error: 'No pude actualizar.' });
+  }
+};
+
+// ============================================================================
+// PATCH /api/sankie/dhl-deuda/:id/revision  — Leidy/JC aceptan o rechazan
+// Body: { estado: 'aceptada' | 'rechazada', motivo? }
+// Solo lo ACEPTADO entra al corte. Al rechazar se guarda el motivo. No se puede
+// re-revisar una guía ya saldada. Gate: rol admin+ o módulo admin_mx_cedis/
+// sankie_deuda (lo mismo que ve y hace el corte), concedible por persona.
+// ============================================================================
+export const revisarGuiaDhlSankie = async (req: AuthRequest, res: Response): Promise<any> => {
+  try {
+    await ensureTabla();
+    const id = Number(req.params.id);
+    if (!id) return res.status(400).json({ error: 'id inválido' });
+    const estado = String(req.body?.estado || '').toLowerCase();
+    if (!['aceptada', 'rechazada'].includes(estado)) {
+      return res.status(400).json({ error: 'Estado inválido: usa "aceptada" o "rechazada".' });
+    }
+    const motivo = String(req.body?.motivo || '').trim() || null;
+    if (estado === 'rechazada' && !motivo) {
+      return res.status(400).json({ error: 'Escribe el motivo del rechazo.' });
+    }
+    const cur = await pool.query(`SELECT saldada FROM sankie_dhl_deuda WHERE id = $1`, [id]);
+    if (cur.rows.length === 0) return res.status(404).json({ error: 'No encontré la guía.' });
+    if (cur.rows[0].saldada) return res.status(400).json({ error: 'Esta guía ya fue saldada en un corte; no se puede re-revisar.' });
+
+    const quien = Number((req as any).user?.userId || (req as any).user?.id) || null;
+    const nombre = String((req as any).user?.full_name || (req as any).user?.name || '').trim() || null;
+    await pool.query(
+      `UPDATE sankie_dhl_deuda
+          SET estado = $2, motivo_rechazo = $3, revisado_por = $4, revisado_nombre = $5,
+              revisado_at = NOW(), updated_at = NOW()
+        WHERE id = $1`,
+      [id, estado, estado === 'rechazada' ? motivo : null, quien, nombre]
+    );
+    return res.json({ success: true, id, estado });
+  } catch (e: any) {
+    console.error('[sankie-dhl revision]', e?.message);
+    return res.status(500).json({ error: 'No pude guardar la revisión.' });
   }
 };
 
@@ -322,22 +386,35 @@ export const hacerCorteDhlSankie = async (req: AuthRequest, res: Response): Prom
 
     await client.query('BEGIN');
     // Candado sobre las guías elegibles para evitar doble corte en paralelo.
+    // Solo entra lo ACEPTADO por Leidy/JC (lo pendiente o rechazado no se corta).
+    // Elegible = tiene costo por cajas O ganancia a acreditar (supuesto 4).
     const sel = await client.query(
-      `SELECT id, moneda_costo, debemos_sankie
+      `SELECT id, moneda_costo, debemos_sankie, moneda_acreditar, monto_acreditar
          FROM sankie_dhl_deuda
-        WHERE saldada = FALSE AND debemos_sankie IS NOT NULL
+        WHERE saldada = FALSE
+          AND COALESCE(estado,'aceptada') = 'aceptada'
+          AND (debemos_sankie IS NOT NULL OR monto_acreditar IS NOT NULL)
           ${ids ? 'AND id = ANY($1::int[])' : ''}
         FOR UPDATE`,
       ids ? [ids] : []
     );
     if (sel.rows.length === 0) {
-      await client.query('ROLLBACK'); return res.status(400).json({ error: 'No hay guías con saldo por cortar.' });
+      await client.query('ROLLBACK'); return res.status(400).json({ error: 'No hay guías aceptadas con saldo por cortar.' });
     }
 
+    // Lo que le debemos a Sankie por cada guía = costo por cajas (moneda_costo) +
+    // ganancia a acreditar del supuesto 4 (moneda_acreditar). Cada monto cae en el
+    // bucket de SU moneda; el USD se convierte a MXN con el TC del corte (igual que
+    // la deuda por cajas, opción A aprobada por JS en c2523).
     let totUsd = 0, totMxn = 0;
+    const addBucket = (monto: any, mon: any) => {
+      const m = Number(monto) || 0;
+      if (!(m > 0)) return;
+      if (String(mon || '').toUpperCase() === 'USD') totUsd += m; else totMxn += m;
+    };
     for (const row of sel.rows) {
-      const m = Number(row.debemos_sankie) || 0;
-      if (String(row.moneda_costo).toUpperCase() === 'USD') totUsd += m; else totMxn += m;
+      addBucket(row.debemos_sankie, row.moneda_costo);
+      addBucket(row.monto_acreditar, row.moneda_acreditar);
     }
     totUsd = Math.round(totUsd * 100) / 100;
     totMxn = Math.round(totMxn * 100) / 100;
