@@ -10,6 +10,7 @@ import { pool, asegurarColumna } from './db';
 import { uploadToS3WithSignedUrl, getSignedUrlForKey, signS3UrlIfNeeded } from './s3Service';
 import { emitTaskEventIfExternal, emitTaskDeleted, ingestExternalAttachment } from './syncService';
 import { normalizarImagen } from './imagenNormalizar';
+import { BOARD_ERROR_SISTEMA, validarCierreErrorSistema } from './erroresSistema';
 
 const authUserId = (req: Request): number | null => {
   const u = (req as any).user;
@@ -1284,11 +1285,14 @@ export const getTask = async (req: Request, res: Response): Promise<any> => {
              CASE WHEN COALESCE(t.creada_por_cajito, FALSE) THEN 'Cajito'
                   ELSE cu.full_name END AS created_by_name,
              fc.full_name AS forced_close_name, col.name AS column_name,
-             bd.board_key AS board_key
+             bd.board_key AS board_key, bd.name AS board_name,
+             vb.full_name AS verificado_nombre,
+             (SELECT COUNT(*) FROM task_activity a WHERE a.task_id = t.id AND a.action = 'reopened')::int AS veces_reabierta
         FROM tasks t
         LEFT JOIN users u ON u.id = t.assignee_id
         LEFT JOIN users cu ON cu.id = t.created_by
         LEFT JOIN users fc ON fc.id = t.forced_close_by
+        LEFT JOIN users vb ON vb.id = t.verificado_por
         LEFT JOIN task_columns col ON col.id = t.column_id
         LEFT JOIN task_boards bd ON bd.id = t.board_id
        WHERE t.id = $1`, [id]);
@@ -1896,6 +1900,18 @@ export const completeTask = async (req: Request, res: Response): Promise<any> =>
       } catch (e) { console.error('[tasks] notifyTicketFixed:', e); }
     };
 
+    // ── Verificación obligatoria para cerrar tareas de Error de Sistema (1246) ──
+    // Solo este tablero. Si esta llamada va a COMPLETAR la tarea (no mandarla a
+    // espera), exige verificación (folio + qué se verificó) o un cierre forzado
+    // de Gerencia/Dirección con motivo. Quien resolvió no se verifica a sí mismo.
+    // No bloquea ningún envío/orden/guía: solo el cierre de la tarea en el tablero.
+    if (Number(task.board_id) === BOARD_ERROR_SISTEMA && !goingToAwaiting) {
+      const v = await validarCierreErrorSistema({
+        taskId: id, assigneeId, uid: Number(uid) || 0, role: (req as any).user?.role, body: req.body || {},
+      });
+      if (v.error) return res.status(v.httpStatus || 400).json({ error: v.error });
+    }
+
     // Al cerrar, mover a la columna terminal (is_done) del tablero si existe.
     const doneCol = (await pool.query(`SELECT id FROM task_columns WHERE board_id=$1 AND is_done=TRUE ORDER BY sort_order LIMIT 1`, [task.board_id])).rows[0]?.id || null;
     const colSet = doneCol ? `column_id=${Number(doneCol)},` : '';
@@ -2028,6 +2044,13 @@ export const reopenTask = async (req: Request, res: Response): Promise<any> => {
     // que era justo lo que la reabría de más.
     const devolviendo = task.status === 'awaiting_confirmation';
     if (task.status !== 'completed' && !devolviendo) return res.json({ success: true, already_open: true });
+    // Error de Sistema (1246): la reapertura pide motivo y se cuenta. Se guarda en
+    // el historial para el contador "Reabierta N veces" y el escalamiento.
+    const esErrorSist = Number(task.board_id) === BOARD_ERROR_SISTEMA;
+    const motivoReapertura = String(req.body?.motivo || '').trim();
+    if (esErrorSist && !devolviendo && !motivoReapertura) {
+      return res.status(400).json({ error: 'Indica el motivo de la reapertura (por qué el error volvió o no quedó).' });
+    }
     // Mover a la primera columna NO terminal del tablero y limpiar el cierre.
     const openCol = (await pool.query(`SELECT id FROM task_columns WHERE board_id=$1 AND COALESCE(is_done,false)=false ORDER BY sort_order LIMIT 1`, [task.board_id])).rows[0]?.id || null;
     const colSet = openCol ? `column_id=${Number(openCol)},` : '';
@@ -2043,8 +2066,26 @@ export const reopenTask = async (req: Request, res: Response): Promise<any> => {
           `${quien} devolvió "${task.title}" a pendientes.`, { task_id: id }, 'task');
       }
     }
-    await logActivity(id, uid, 'reopened', {});
+    await logActivity(id, uid, 'reopened', motivoReapertura ? { reason: motivoReapertura } : {});
     emitTaskEventIfExternal('task.reopened', id, uid).catch(() => {});
+    // Escalamiento (1246): si la FAMILIA de este error ya acumula más de 2
+    // reaperturas, se avisa a Dirección. Rara vez se dispara; no bloquea nada.
+    if (esErrorSist && task.familia_error) {
+      try {
+        const fam = await pool.query(
+          `SELECT COUNT(*)::int AS n FROM task_activity a JOIN tasks t ON t.id=a.task_id
+            WHERE t.board_id=$1 AND a.action='reopened' AND TRIM(LOWER(t.familia_error))=TRIM(LOWER($2))`,
+          [BOARD_ERROR_SISTEMA, String(task.familia_error)]);
+        if ((fam.rows[0]?.n || 0) > 2) {
+          const dirs = await pool.query(`SELECT id FROM users WHERE role IN ('director','super_admin')`);
+          for (const d of dirs.rows) {
+            await notify(Number(d.id), '⚠️ Familia de error reabierta >2 veces',
+              `"${task.familia_error}" ya acumula ${fam.rows[0].n} reaperturas. Última: "${task.title}".`,
+              { task_id: id }, 'task').catch(() => {});
+          }
+        }
+      } catch { /* el escalamiento nunca impide reabrir */ }
+    }
     res.json({ success: true });
   } catch (e: any) {
     console.error('[tasks] reopenTask:', e); res.status(500).json({ error: 'Error al reabrir la tarea' });

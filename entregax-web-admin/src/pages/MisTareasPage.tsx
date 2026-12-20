@@ -1724,9 +1724,17 @@ function TaskDetail({ id, onClose, onChanged, notify }: any) {
     finally { setBusy(false); }
   };
   const reopen = async () => {
+    // Error de Sistema (1246): reabrir pide motivo (por qué el error volvió). Solo
+    // cuando la tarea ya estaba completada; devolver desde "en espera" no lo pide.
+    let motivo: string | undefined;
+    if (t?.board_name === 'Error de Sistema' && t?.status === 'completed') {
+      const m = window.prompt('Motivo de la reapertura (por qué el error volvió o no quedó):') || '';
+      if (!m.trim()) { notify('Se necesita el motivo para reabrir', 'error'); return; }
+      motivo = m.trim();
+    }
     setBusy(true);
     try {
-      await axios.post(`${API_URL}/tasks/${id}/reopen`, {}, H());
+      await axios.post(`${API_URL}/tasks/${id}/reopen`, motivo ? { motivo } : {}, H());
       notify('Tarea reabierta');
       reload();
       onChanged();

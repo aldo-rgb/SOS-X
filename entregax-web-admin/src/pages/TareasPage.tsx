@@ -1420,15 +1420,45 @@ function TaskDetail({ id, onClose, onChanged, notify }: any) {
     try { await axios.put(`${API_URL}/tasks/subtasks/${sub.id}`, { done: !sub.done }, H()); reload(); onChanged(); }
     catch (e: any) { notify(e?.response?.data?.error || 'Error', 'error'); }
   };
+  // Error de Sistema (1246): cerrar exige verificación (folio + qué se verificó) o
+  // cierre forzado de Gerencia/Dirección con motivo. Quien resolvió no se verifica.
+  const esErrorSistema = t?.board_name === 'Error de Sistema';
+  const esGerencia = ['super_admin', 'admin', 'director'].includes(String(myRole || '').toLowerCase());
+  const [verifOpen, setVerifOpen] = useState(false);
+  const [verifTexto, setVerifTexto] = useState('');
+  const [verifRef, setVerifRef] = useState('');
+  const [verifForced, setVerifForced] = useState(false);
+  const [verifMotivo, setVerifMotivo] = useState('');
+
+  const doComplete = async (extra: any) => {
+    setBusy(true);
+    try {
+      await axios.post(`${API_URL}/tasks/${id}/complete`, extra || {}, H());
+      setVerifOpen(false); notify('Tarea completada'); onChanged(); onClose();
+    } catch (e: any) {
+      const msg = e?.response?.data?.error || 'No se pudo completar';
+      // Si el backend pide la verificación, abrimos el formulario para capturarla.
+      if (esErrorSistema && e?.response?.status === 400 && /verificaci/i.test(msg)) setVerifOpen(true);
+      else notify(msg, 'error');
+    } finally { setBusy(false); }
+  };
+
   const complete = async () => {
     // Gate: no se puede completar con checklist pendiente (Filtro de Cierre).
     if (pending > 0) { notify(`Completa el checklist antes de terminar (${pending} pendiente${pending === 1 ? '' : 's'}).`, 'error'); return; }
-    setBusy(true);
-    try {
-      await axios.post(`${API_URL}/tasks/${id}/complete`, {}, H());
-      notify('Tarea completada'); onChanged(); onClose();
-    } catch (e: any) { notify(e?.response?.data?.error || 'No se pudo completar', 'error'); }
-    finally { setBusy(false); }
+    // En Error de Sistema, al confirmar (paso final) se pide la verificación.
+    if (esErrorSistema && t?.status === 'awaiting_confirmation') { setVerifForced(false); setVerifOpen(true); return; }
+    doComplete({});
+  };
+
+  const submitVerif = () => {
+    if (verifForced) {
+      if (!verifMotivo.trim()) { notify('Escribe el motivo del cierre forzado', 'error'); return; }
+      doComplete({ force_close_sin_verificacion: true, forced_reason: verifMotivo.trim() });
+    } else {
+      if (!verifTexto.trim() || !verifRef.trim()) { notify('Falta el folio o qué se verificó', 'error'); return; }
+      doComplete({ verificacion: verifTexto.trim(), verificacion_ref: verifRef.trim() });
+    }
   };
   /** Mensaje o archivo al que se está contestando (cita estilo WhatsApp). */
   const [citando, setCitando] = useState<null | { tipo: 'comentario' | 'archivo'; id: number; autor: string; texto: string; url?: string | null; file_name?: string | null }>(null);
@@ -1633,6 +1663,19 @@ function TaskDetail({ id, onClose, onChanged, notify }: any) {
                 <Typography variant="body2"><b>Creada:</b> {t.created_at ? new Date(t.created_at).toLocaleString('es-MX') : '—'}</Typography>
               </Box>
               {t.completed_at && <Typography variant="body2"><b>Terminada:</b> {new Date(t.completed_at).toLocaleString('es-MX')}</Typography>}
+              {esErrorSistema && (
+                <Box sx={{ mt: 0.5 }}>
+                  {Number(t.veces_reabierta) > 0 && (
+                    <Chip size="small" color="warning" label={`Reabierta ${t.veces_reabierta} ${Number(t.veces_reabierta) === 1 ? 'vez' : 'veces'}`} sx={{ fontWeight: 700, mr: 1 }} />
+                  )}
+                  {t.familia_error && <Chip size="small" variant="outlined" label={`Familia: ${t.familia_error}`} sx={{ mr: 1 }} />}
+                  {t.verificacion_ref && (
+                    <Typography variant="body2" sx={{ mt: 0.5 }}><b>Verificación:</b> {t.verificacion_ref}{t.verificado_nombre ? ` — confirmó ${t.verificado_nombre}` : ''}</Typography>
+                  )}
+                  {t.verificacion && <Typography variant="body2" color="text.secondary">{t.verificacion}</Typography>}
+                  {t.forced_close_name && <Typography variant="body2" sx={{ color: '#B23F12' }}><b>Cierre forzado</b> por {t.forced_close_name}{t.forced_reason ? `: ${t.forced_reason}` : ''}</Typography>}
+                </Box>
+              )}
               {t.commitment_date && !t.completed_at && (
                 <Typography variant="body2"><b>🎯 Objetivo:</b> {new Date(t.commitment_date).toLocaleString('es-MX')}</Typography>
               )}
@@ -1871,6 +1914,51 @@ function TaskDetail({ id, onClose, onChanged, notify }: any) {
             )}
             <Button onClick={onClose}>Cerrar</Button>
           </DialogActions>
+
+          {/* Verificación de cierre — Error de Sistema (1246) */}
+          <Dialog open={verifOpen} onClose={() => !busy && setVerifOpen(false)} maxWidth="sm" fullWidth>
+            <DialogTitle sx={{ fontWeight: 800 }}>Verificación para cerrar</DialogTitle>
+            <DialogContent>
+              <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+                Esta tarea es de Error de Sistema. Para cerrarla, registra la evidencia de que el error ya no ocurre. No bloquea ningún envío ni orden; solo el cierre de la tarea.
+              </Typography>
+              {!verifForced ? (
+                <>
+                  <TextField
+                    label="Folio de orden o guía NUEVA (posterior a la corrección)"
+                    value={verifRef} onChange={e => setVerifRef(e.target.value)}
+                    fullWidth size="small" sx={{ mb: 2 }} autoFocus
+                    placeholder="p. ej. RO-5035AF91 / US-9570369648"
+                  />
+                  <TextField
+                    label="¿Qué se verificó? (ruta o pantalla probada)"
+                    value={verifTexto} onChange={e => setVerifTexto(e.target.value)}
+                    fullWidth size="small" multiline minRows={2}
+                    placeholder="p. ej. cotizador, asignación TDI, recosteo, multipieza, local…"
+                  />
+                </>
+              ) : (
+                <TextField
+                  label="Motivo del cierre forzado (sin verificación)"
+                  value={verifMotivo} onChange={e => setVerifMotivo(e.target.value)}
+                  fullWidth size="small" multiline minRows={2} autoFocus
+                />
+              )}
+              {esGerencia && (
+                <Box sx={{ mt: 2 }}>
+                  <Button size="small" color="warning" onClick={() => setVerifForced(f => !f)}>
+                    {verifForced ? '← Capturar verificación' : 'No tengo verificación — cierre forzado (Gerencia/Dirección)'}
+                  </Button>
+                </Box>
+              )}
+            </DialogContent>
+            <DialogActions>
+              <Button onClick={() => setVerifOpen(false)} disabled={busy}>Cancelar</Button>
+              <Button variant="contained" color="success" onClick={submitVerif} disabled={busy}>
+                {busy ? 'Cerrando…' : (verifForced ? 'Cerrar forzado' : 'Verificar y cerrar')}
+              </Button>
+            </DialogActions>
+          </Dialog>
 
           {/* Confirmar eliminar archivo (con diseño, no window.confirm) */}
           <Dialog open={delAttId != null} onClose={() => setDelAttId(null)} maxWidth="xs" fullWidth>
