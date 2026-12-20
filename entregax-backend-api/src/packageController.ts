@@ -2968,6 +2968,45 @@ export const getShipmentByTracking = async (req: Request, res: Response): Promis
             console.warn('[getShipmentByTracking] cargos extra de la guia:', ajErr?.message);
         }
 
+        // "Total a cobrar" del rastreo (hoisted para que total y saldo salgan de la
+        // MISMA cifra y no se contradigan). Ver notas abajo en totalCost.
+        const svcCalc = String(pkg.service_type || '').toUpperCase();
+        const esAereoOTDICalc = ['AIR_CHN_MX', 'TDI_EXPRESS', 'TDI_AEREO'].includes(svcCalc);
+        const totalCobrarCalc: number | null = (() => {
+            // Fuente única (1244): una guía cuya ORDEN es de una sola guía usa el
+            // total GUARDADO de la orden, no el recálculo.
+            if (ordenEsUnaGuia && ordenTotalGuardado != null) return ordenTotalGuardado;
+            const tc = parseFloat(pkg.registered_exchange_rate) || 0;
+            const ventaMxn = (parseFloat(pkg.pobox_venta_usd) || 0) * tc;
+            const gex = parseFloat(pkg.gex_total_cost) || 0;
+            const envio = parseFloat(pkg.national_shipping_cost) || 0;
+            const assigned = parseFloat(pkg.assigned_cost_mxn) || 0;
+            // Pick-up en mostrador: el cliente NO paga el flete a México porque el
+            // paquete nunca viaja; se cobra solo la maniobra que quedó guardada.
+            const esPickup = String(pkg.status || '') === 'ready_pickup'
+                || /pick\s*_?up/i.test(String(pkg.national_carrier || pkg.carrier || ''));
+            if (esPickup) return assigned > 0 ? assigned : (envio > 0 ? envio : null);
+            // Aéreo China / TDI: el precio AUTORITATIVO es air_sale_price (USD) × TC,
+            // igual que totalCanonicoDeOrden (1272). NO se confía en assigned_cost_mxn:
+            // en estas guías se queda stale (p. ej. el piso $400 de Paquete Express)
+            // aunque air_sale_price ya tenga el precio real. Solo se cae a
+            // assigned_cost_mxn si no hay air_sale_price. La última milla va incluida,
+            // así que no se suma envío nacional.
+            const airSaleMxnAuth = (parseFloat(pkg.air_sale_price) || 0) * airTc;
+            let base: number;
+            if (esAereoOTDICalc) {
+                base = airSaleMxnAuth > 0 ? airSaleMxnAuth : assigned;
+            } else {
+                const airSaleMxn = assigned > 0 ? 0 : airSaleMxnAuth;
+                const computed = ventaMxn + airSaleMxn + gex + envio;
+                base = Math.max(computed, assigned);
+            }
+            // Cargos extra y descuentos activos también cuentan (tarea 1110).
+            const total = base + ajustesNetoGuia;
+            return total > 0 ? total : null;
+        })();
+        const clientPaidCalc = pkg.client_paid === true;
+
         res.json({
             success: true,
             shipment: {
@@ -3047,35 +3086,7 @@ export const getShipmentByTracking = async (req: Request, res: Response): Promis
                     // aunque hubiera venta). Ahora: venta (PO Box USD × TC) + GEX +
                     // paquetería nacional; si hay un assigned_cost_mxn guardado mayor
                     // (servicios no-PO Box: marítimo/aéreo/DHL), se usa ese.
-                    totalCost: (() => {
-                        // Fuente única (1244): una guía cuya ORDEN es de una sola
-                        // guía usa el total GUARDADO de la orden, no el recálculo.
-                        if (ordenEsUnaGuia && ordenTotalGuardado != null) return ordenTotalGuardado;
-                        const tc = parseFloat(pkg.registered_exchange_rate) || 0;
-                        const ventaMxn = (parseFloat(pkg.pobox_venta_usd) || 0) * tc;
-                        const gex = parseFloat(pkg.gex_total_cost) || 0;
-                        const envio = parseFloat(pkg.national_shipping_cost) || 0;
-                        const assigned = parseFloat(pkg.assigned_cost_mxn) || 0;
-                        // Pick-up en mostrador: el cliente NO paga el flete a México
-                        // porque el paquete nunca viaja. Se cobra solo la maniobra
-                        // ($3 USD por caja), que es justo lo que quedó guardado.
-                        // Sin esto, el "Total a cobrar" seguía mostrando la venta
-                        // PO Box completa: $9,149.58 contra $51.45 reales.
-                        const esPickup = String(pkg.status || '') === 'ready_pickup'
-                            || /pick\s*_?up/i.test(String(pkg.national_carrier || pkg.carrier || ''));
-                        if (esPickup) return assigned > 0 ? assigned : (envio > 0 ? envio : null);
-                        // Aéreo China / TDI: el precio de venta vive en air_sale_price y está
-                        // en USD (kg × tarifa USD). Si YA está costeada, assigned_cost_mxn trae
-                        // el MXN correcto; si NO, se estima con el TC aéreo (air_sale_price × TC).
-                        const airSaleMxn = assigned > 0 ? 0 : (parseFloat(pkg.air_sale_price) || 0) * airTc;
-                        const computed = ventaMxn + airSaleMxn + gex + envio;
-                        // Los cargos extra y descuentos activos tambien cuentan: el
-                        // saldo de la guia y la orden ya los traen dentro, y sin
-                        // ellos esta pantalla y el cobro decian cosas distintas
-                        // (tarea 1110).
-                        const total = Math.max(computed, assigned) + ajustesNetoGuia;
-                        return total > 0 ? total : null;
-                    })(),
+                    totalCost: totalCobrarCalc,
                     ajustes: ajustesGuia.length > 0 ? ajustesGuia : null,
                     ajustesNeto: ajustesGuia.length > 0 ? ajustesNetoGuia : null,
                     // Aqui el total YA los trae dentro, asi que el desglose los
@@ -3124,9 +3135,14 @@ export const getShipmentByTracking = async (req: Request, res: Response): Promis
                     montoPagado: (ordenEsUnaGuia && ordenTotalGuardado != null)
                         ? (ordenPagadaGuardado ? ordenTotalGuardado : 0)
                         : (pkg.monto_pagado != null ? parseFloat(pkg.monto_pagado) : null),
+                    // En aéreo/TDI sin orden guardada el saldo del paquete queda stale
+                    // (el piso $400) y contradecía el total ya corregido (1272): si no
+                    // está pagada, el saldo es el total a cobrar recalculado.
                     saldoPendiente: (ordenEsUnaGuia && ordenTotalGuardado != null)
                         ? (ordenPagadaGuardado ? 0 : ordenTotalGuardado)
-                        : (pkg.saldo_pendiente != null ? parseFloat(pkg.saldo_pendiente) : null),
+                        : (esAereoOTDICalc && totalCobrarCalc != null)
+                            ? (clientPaidCalc ? 0 : totalCobrarCalc)
+                            : (pkg.saldo_pendiente != null ? parseFloat(pkg.saldo_pendiente) : null),
                     currentBranch: (() => {
                         // Determinar ubicación real según status (master o hijas) y warehouse_location.
                         // PRIORIDAD: el `status` manda sobre `warehouse_location`, ya que
