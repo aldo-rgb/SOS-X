@@ -2882,9 +2882,14 @@ app.post('/api/legacy/clients/chartback-i', authenticateToken, requireRole(ROLES
 app.delete('/api/legacy/clients/:id', authenticateToken, requireRole(ROLES.SUPER_ADMIN), deleteLegacyClient);
 app.get('/api/legacy/clients/:boxId/external', authenticateToken, requireRole(ROLES.SUPER_ADMIN, ROLES.BRANCH_MANAGER, ROLES.ADMIN, ROLES.DIRECTOR, ROLES.WAREHOUSE_OPS, ROLES.CUSTOMER_SERVICE), getLegacyClientExternalData);
 
-// Excepciones de cobro (tareas 1242/1243): consulta y resolución. Gerencia/Dirección.
-app.get('/api/admin/cobro-excepciones', authenticateToken, requireMinLevel(ROLES.ADMIN), listarCobroExcepciones);
-app.patch('/api/admin/cobro-excepciones/:id', authenticateToken, requireMinLevel(ROLES.ADMIN), resolverCobroExcepcion);
+// Excepciones de cobro (tareas 1242/1243): consulta y resolución. Lo ven Gerencia/
+// Dirección Y quien tenga el panel cobro_excepciones (Servicio a Cliente: Yliana,
+// Ricardo, Ángel). Antes estaba fijo a admin+, así que el menú aparecía pero el
+// endpoint los rechazaba ("no tenemos permiso"). Ver = can_view; resolver = can_edit.
+app.get('/api/admin/cobro-excepciones', authenticateToken,
+  requirePanelPermissionOrRoles('cobro_excepciones', [ROLES.SUPER_ADMIN, ROLES.ADMIN, ROLES.DIRECTOR], false), listarCobroExcepciones);
+app.patch('/api/admin/cobro-excepciones/:id', authenticateToken,
+  requirePanelPermissionOrRoles('cobro_excepciones', [ROLES.SUPER_ADMIN, ROLES.ADMIN, ROLES.DIRECTOR], true), resolverCobroExcepcion);
 
 // Bitácora de cambios por orden/guía (tarea 1245). CS+ (misma audiencia que el historial de órdenes).
 app.get('/api/admin/bitacora', authenticateToken, requireMinLevel(ROLES.CUSTOMER_SERVICE), consultarBitacora);
