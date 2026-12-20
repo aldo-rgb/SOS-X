@@ -1719,7 +1719,26 @@ function TaskDetail({ id, onClose, onChanged, notify }: any) {
         setForceConfirmOpen(true); // abre el diálogo con diseño
         return;
       }
-      notify(e?.response?.data?.error || 'No se pudo completar', 'error');
+      // Error de Sistema sin verificación (1246): Gerencia/Dirección —super_admin
+      // incluido— sí puede cerrarla, con un motivo que queda en bitácora. Antes
+      // esta pantalla solo mostraba el error y dejaba a Dirección sin salida.
+      const d = e?.response?.data || {};
+      if (d.es_error_sistema && d.can_force && !force) {
+        setBusy(false);
+        const motivo = window.prompt('Esta tarea de Error de Sistema no tiene la verificación (folio de guía/orden nueva). Como Dirección puedes cerrarla igual; el cierre forzado queda registrado. Escribe el motivo:') || '';
+        if (!motivo.trim()) { notify('Se necesita el motivo para el cierre forzado', 'error'); return; }
+        setBusy(true);
+        try {
+          await axios.post(`${API_URL}/tasks/${id}/complete`, { force_close_sin_verificacion: true, forced_reason: motivo.trim() }, H());
+          notify('Tarea cerrada · cierre forzado registrado');
+          onChanged();
+          onClose();
+        } catch (e2: any) {
+          notify(e2?.response?.data?.error || 'No se pudo cerrar', 'error');
+        } finally { setBusy(false); }
+        return;
+      }
+      notify(d.error || 'No se pudo completar', 'error');
     }
     finally { setBusy(false); }
   };

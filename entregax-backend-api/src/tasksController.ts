@@ -10,7 +10,7 @@ import { pool, asegurarColumna } from './db';
 import { uploadToS3WithSignedUrl, getSignedUrlForKey, signS3UrlIfNeeded } from './s3Service';
 import { emitTaskEventIfExternal, emitTaskDeleted, ingestExternalAttachment } from './syncService';
 import { normalizarImagen } from './imagenNormalizar';
-import { BOARD_ERROR_SISTEMA, validarCierreErrorSistema } from './erroresSistema';
+import { BOARD_ERROR_SISTEMA, validarCierreErrorSistema, esGerenciaODireccion } from './erroresSistema';
 
 const authUserId = (req: Request): number | null => {
   const u = (req as any).user;
@@ -1909,7 +1909,15 @@ export const completeTask = async (req: Request, res: Response): Promise<any> =>
       const v = await validarCierreErrorSistema({
         taskId: id, assigneeId, uid: Number(uid) || 0, role: (req as any).user?.role, body: req.body || {},
       });
-      if (v.error) return res.status(v.httpStatus || 400).json({ error: v.error });
+      // Banderas para que la UI pueda ofrecer el cierre forzado a Gerencia/
+      // Dirección (super_admin incluido) en vez de solo mostrar el error: ahí
+      // es donde "Mis Tareas" se quedaba sin salida.
+      if (v.error) return res.status(v.httpStatus || 400).json({
+        error: v.error,
+        es_error_sistema: true,
+        needs_verification: true,
+        can_force: esGerenciaODireccion((req as any).user?.role),
+      });
     }
 
     // Al cerrar, mover a la columna terminal (is_done) del tablero si existe.
