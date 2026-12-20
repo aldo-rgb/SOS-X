@@ -769,6 +769,11 @@ import {
   revisarGuiaDhlSankie,
 } from './sankieDhlController';
 import {
+  crearDisputaMojie,
+  listarDisputasMojie,
+  actualizarDisputaMojie,
+} from './mojieDisputesController';
+import {
   abrirCorreccion,
   cerrarCorreccion,
   detalleCorreccion,
@@ -8378,6 +8383,13 @@ app.get('/api/admin/crm/team-leaders', authenticateToken, requireMinLevel(ROLES.
 // ========== SOPORTE AL CLIENTE (AI + HUMANO) ==========
 
 // Cliente: Validar que una guía pertenezca al cliente
+// Disputas de peso con Mojie (tarea 1259): el equipo de Soporte las levanta
+// desde el ticket y las controla en una pantalla de Centro de Soporte para
+// reclamarle al proveedor. No mueve dinero del cliente: es registro/seguimiento.
+app.post('/api/support/mojie-disputes', authenticateToken, requireMinLevel(ROLES.CUSTOMER_SERVICE), crearDisputaMojie);
+app.get('/api/support/mojie-disputes', authenticateToken, requireMinLevel(ROLES.CUSTOMER_SERVICE), listarDisputasMojie);
+app.patch('/api/support/mojie-disputes/:id', authenticateToken, requireMinLevel(ROLES.CUSTOMER_SERVICE), actualizarDisputaMojie);
+
 app.get('/api/support/validate-tracking', authenticateToken, validateTracking);
 
 // Cliente: Enviar mensaje al chat de soporte (con soporte para imágenes)
@@ -16610,7 +16622,8 @@ async function ensureRequiredColumns() {
         ('cs_payment_orders_history', 'Historial de Órdenes de Pago', 'customer_service', 'ReceiptLong', 'Consulta unificada de órdenes de pago por servicio: GEX, X-Pay, TDI Aéreo, TDI Express, PO Box, DHL y Marítimo', TRUE, 12),
         ('cs_cargos_validar', 'Cargos por Validar', 'customer_service', 'Gavel', 'Impuestos DHL que el sistema calculó y esperan visto bueno antes de cobrarse al cliente', TRUE, 13),
         ('cs_descuentos',    'Descuentos Aplicados', 'customer_service', 'Percent', 'Cuánto se deja de cobrar, en qué guías y quién lo autoriza', TRUE, 14),
-        ('cs_marcas',        'Catálogo de Marcas Registradas', 'customer_service', 'Verified', 'Qué marcas sí podemos manejar, de qué cliente son y con qué respaldo', TRUE, 15)
+        ('cs_marcas',        'Catálogo de Marcas Registradas', 'customer_service', 'Verified', 'Qué marcas sí podemos manejar, de qué cliente son y con qué respaldo', TRUE, 15),
+        ('cs_disputas_mojie', 'Disputas de Peso (Mojie)', 'customer_service', 'Scale', 'Control de guías cuyo peso no coincide con Mojie para reclamarle al proveedor; se levantan desde el ticket', TRUE, 17)
       ON CONFLICT (panel_key) DO UPDATE SET
         panel_name  = EXCLUDED.panel_name,
         description = EXCLUDED.description,

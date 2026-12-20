@@ -36,6 +36,8 @@ import WelcomeKitPage from './WelcomeKitPage';
 import LeadRegistrationPage from './LeadRegistrationPage';
 import PaymentOrdersHistoryPage from './PaymentOrdersHistoryPage';
 import MarcasRegistradasPage from './MarcasRegistradasPage';
+import MojieDisputesPage from './MojieDisputesPage';
+import ScaleIcon from '@mui/icons-material/Scale';
 import VerifiedIcon from '@mui/icons-material/Verified';
 import CardGiftcardIcon from '@mui/icons-material/CardGiftcard';
 import PersonAddIcon from '@mui/icons-material/PersonAdd';
@@ -64,6 +66,7 @@ const TOOL_PERMISSIONS: Record<string, string> = {
   'welcome_kit': 'cs_welcome_kit',
   'payment_orders_history': 'cs_payment_orders_history',
   'marcas': 'cs_marcas',
+  'disputas_mojie': 'cs_disputas_mojie',
 };
 
 interface User {
@@ -82,7 +85,7 @@ interface CustomerServiceHubPageProps {
   onViewApplied?: () => void;
 }
 
-type ActiveView = 'hub' | 'leads' | 'clients' | 'support' | 'cartera' | 'delayed' | 'assign_client' | 'referidos' | 'legacy_clients' | 'chartback' | 'welcome_kit' | 'lead_registration' | 'payment_orders_history' | 'descuentos' | 'cargos_validar' | 'marcas';
+type ActiveView = 'hub' | 'leads' | 'clients' | 'support' | 'cartera' | 'delayed' | 'assign_client' | 'referidos' | 'legacy_clients' | 'chartback' | 'welcome_kit' | 'lead_registration' | 'payment_orders_history' | 'descuentos' | 'cargos_validar' | 'marcas' | 'disputas_mojie';
 
 export default function CustomerServiceHubPage({ users: _users, loading: _loading, onRefresh: _onRefresh, pendingView, onViewApplied }: CustomerServiceHubPageProps) {
   const { t } = useTranslation();
@@ -365,6 +368,14 @@ export default function CustomerServiceHubPage({ users: _users, loading: _loadin
       color: '#F05A28',
       bgColor: 'rgba(240, 90, 40, 0.1)',
     },
+    {
+      key: 'disputas_mojie',
+      title: 'Disputas de Peso (Mojie)',
+      description: 'Casos donde el peso cobrado difiere del de Mojie: control para reclamar al proveedor',
+      icon: <ScaleIcon sx={{ fontSize: 40 }} />,
+      color: '#7C3AED',
+      bgColor: 'rgba(124, 58, 237, 0.1)',
+    },
   ];
 
   // Renderizar página activa
@@ -605,6 +616,20 @@ export default function CustomerServiceHubPage({ users: _users, loading: _loadin
           <Typography variant="h5" fontWeight={700}>Historial de Órdenes de Pago</Typography>
         </Box>
         <PaymentOrdersHistoryPage />
+      </Box>
+    );
+  }
+
+  if (activeView === 'disputas_mojie') {
+    return (
+      <Box>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mb: 3 }}>
+          <IconButton onClick={() => setActiveView('hub')} sx={{ bgcolor: 'rgba(0,0,0,0.05)' }}>
+            <ArrowBackIcon />
+          </IconButton>
+          <Typography variant="h5" fontWeight={700}>Disputas de Peso (Mojie)</Typography>
+        </Box>
+        <MojieDisputesPage />
       </Box>
     );
   }

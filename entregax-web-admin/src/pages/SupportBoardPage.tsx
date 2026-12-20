@@ -55,6 +55,7 @@ import {
   Receipt as BillingIcon,
   Help as HelpIcon,
   Warning as WarningIcon,
+  Scale as ScaleIcon,
   SwapHoriz as TransferIcon,
   OpenInNew as OpenInNewIcon,
   AttachFile as AttachFileIcon,
@@ -431,6 +432,12 @@ export default function SupportBoardPage() {
   const [sending, setSending] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
+  // Disputa de peso con Mojie: se levanta desde el ticket y se le da seguimiento
+  // en el panel "Disputas de Peso (Mojie)" del Centro de Soporte (tarea 1259).
+  const [disputaOpen, setDisputaOpen] = useState(false);
+  const [disputaBusy, setDisputaBusy] = useState(false);
+  const [disputaMsg, setDisputaMsg] = useState('');
+  const [disputaForm, setDisputaForm] = useState<{ guia: string; peso_sistema: string; peso_mojie: string; ctns: string; nota: string }>({ guia: '', peso_sistema: '', peso_mojie: '', ctns: '', nota: '' });
   const [transferOpen, setTransferOpen] = useState(false);
   const [transferDept, setTransferDept] = useState<number | ''>('');
   const [transferNote, setTransferNote] = useState('');
@@ -912,6 +919,44 @@ export default function SupportBoardPage() {
       }
     } catch { /* silencioso */ }
     finally { setTranslatingId(null); }
+  };
+
+  const abrirDisputa = () => {
+    if (!selectedTicket) return;
+    setDisputaMsg('');
+    setDisputaForm({
+      guia: selectedTicket.tracking_number || '',
+      peso_sistema: '', peso_mojie: '', ctns: '',
+      nota: '',
+    });
+    setDisputaOpen(true);
+  };
+
+  const crearDisputa = async () => {
+    if (!selectedTicket || !disputaForm.guia.trim()) { setDisputaMsg('Escribe la guía.'); return; }
+    setDisputaBusy(true); setDisputaMsg('');
+    try {
+      const r = await fetch(`${API_URL}/support/mojie-disputes`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          ticket_id: selectedTicket.id,
+          ticket_folio: selectedTicket.ticket_folio,
+          cliente: selectedTicket.full_name || undefined,
+          client_id: selectedTicket.user_id || undefined,
+          guia: disputaForm.guia.trim(),
+          ctns: disputaForm.ctns || undefined,
+          peso_sistema: disputaForm.peso_sistema || undefined,
+          peso_mojie: disputaForm.peso_mojie || undefined,
+          nota: disputaForm.nota.trim() || undefined,
+        }),
+      });
+      if (!r.ok) { const d = await r.json().catch(() => ({})); throw new Error(d?.error || 'Error'); }
+      setDisputaOpen(false);
+      setDisputaMsg('');
+    } catch (e: any) {
+      setDisputaMsg(e?.message === 'Error' ? 'No pude registrar la disputa.' : (e?.message || 'No pude registrar la disputa.'));
+    } finally { setDisputaBusy(false); }
   };
 
   const handleResolveTicket = async () => {
@@ -2455,6 +2500,16 @@ export default function SupportBoardPage() {
                     </>
                   )
                 )}
+                <Tooltip title="Registra una disputa por diferencia de peso con Mojie para reclamarla al proveedor">
+                  <Button
+                    variant="outlined"
+                    startIcon={<ScaleIcon />}
+                    onClick={abrirDisputa}
+                    sx={{ borderColor: '#7C3AED', color: '#7C3AED', '&:hover': { borderColor: '#7C3AED', bgcolor: '#F5F3FF' } }}
+                  >
+                    Disputa de peso
+                  </Button>
+                </Tooltip>
               </Box>
               {selectedTicket.status !== 'resolved'
                 && selectedTicket.department_name !== 'Atención a Cliente'
@@ -2487,6 +2542,32 @@ export default function SupportBoardPage() {
             </DialogActions>
           </>
         )}
+      </Dialog>
+
+      {/* Disputa de peso con Mojie */}
+      <Dialog open={disputaOpen} onClose={() => !disputaBusy && setDisputaOpen(false)} maxWidth="sm" fullWidth>
+        <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+          <ScaleIcon sx={{ color: '#7C3AED' }} /> Levantar disputa de peso (Mojie)
+        </DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+            {selectedTicket?.ticket_folio}{selectedTicket?.full_name ? ` · ${selectedTicket.full_name}` : ''}. Se registra para control y reclamo al proveedor; no mueve dinero del cliente.
+          </Typography>
+          {disputaMsg && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setDisputaMsg('')}>{disputaMsg}</Alert>}
+          <TextField label="Guía (AIR…)" value={disputaForm.guia} onChange={e => setDisputaForm({ ...disputaForm, guia: e.target.value })} fullWidth size="small" sx={{ mb: 2 }} autoFocus />
+          <Box sx={{ display: 'flex', gap: 2, mb: 2, flexWrap: 'wrap' }}>
+            <TextField label="Peso sistema (kg)" value={disputaForm.peso_sistema} onChange={e => setDisputaForm({ ...disputaForm, peso_sistema: e.target.value.replace(/[^0-9.]/g, '') })} size="small" sx={{ flex: 1, minWidth: 130 }} />
+            <TextField label="Peso Mojie (kg)" value={disputaForm.peso_mojie} onChange={e => setDisputaForm({ ...disputaForm, peso_mojie: e.target.value.replace(/[^0-9.]/g, '') })} size="small" sx={{ flex: 1, minWidth: 130 }} />
+            <TextField label="Cajas" value={disputaForm.ctns} onChange={e => setDisputaForm({ ...disputaForm, ctns: e.target.value.replace(/[^0-9]/g, '') })} size="small" sx={{ width: 90 }} />
+          </Box>
+          <TextField label="Nota" value={disputaForm.nota} onChange={e => setDisputaForm({ ...disputaForm, nota: e.target.value })} fullWidth size="small" multiline minRows={2} />
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setDisputaOpen(false)} disabled={disputaBusy}>Cancelar</Button>
+          <Button variant="contained" onClick={crearDisputa} disabled={disputaBusy || !disputaForm.guia.trim()} sx={{ bgcolor: '#7C3AED', '&:hover': { bgcolor: '#6D28D9' } }}>
+            {disputaBusy ? 'Guardando…' : 'Levantar disputa'}
+          </Button>
+        </DialogActions>
       </Dialog>
 
       {/* Transfer Modal */}
