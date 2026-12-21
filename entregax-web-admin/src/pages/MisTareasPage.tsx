@@ -1742,6 +1742,23 @@ function TaskDetail({ id, onClose, onChanged, notify }: any) {
     }
     finally { setBusy(false); }
   };
+  // Cierre forzado PROACTIVO para Dirección en tareas de Error de Sistema, sin
+  // depender de que el backend devuelva las banderas en el error (eso dejaba a
+  // Dirección sin salida si algo del round-trip fallaba). No bloquea ningún
+  // envío/orden/guía: solo cierra la tarea del tablero y registra quién y por qué.
+  const forzarCierre = async () => {
+    const motivo = window.prompt('Cierre forzado (Dirección) de una tarea de Error de Sistema sin verificación. Queda registrado quién y por qué. Escribe el motivo:') || '';
+    if (!motivo.trim()) { notify('Se necesita el motivo para el cierre forzado', 'error'); return; }
+    setBusy(true);
+    try {
+      await axios.post(`${API_URL}/tasks/${id}/complete`, { force_close_sin_verificacion: true, forced_reason: motivo.trim() }, H());
+      notify('Tarea cerrada · cierre forzado registrado');
+      onChanged();
+      onClose();
+    } catch (e: any) {
+      notify(e?.response?.data?.error || 'No se pudo cerrar', 'error');
+    } finally { setBusy(false); }
+  };
   const reopen = async () => {
     // Error de Sistema (1246): reabrir pide motivo (por qué el error volvió). Solo
     // cuando la tarea ya estaba completada; devolver desde "en espera" no lo pide.
@@ -2447,6 +2464,11 @@ function TaskDetail({ id, onClose, onChanged, notify }: any) {
               <Button variant="outlined" startIcon={<RefreshIcon />} onClick={reopen} disabled={busy}
                 sx={{ borderColor: '#B07206', color: '#B07206' }}>
                 Reabrir
+              </Button>
+            )}
+            {PUEDE_VER_EQUIPO && t.board_name === 'Error de Sistema' && t.status !== 'completed' && (
+              <Button variant="text" color="error" disabled={busy} onClick={forzarCierre} sx={{ fontWeight: 700 }}>
+                Cerrar sin verificación (Dirección)
               </Button>
             )}
             <Button onClick={onClose}>Cerrar</Button>
