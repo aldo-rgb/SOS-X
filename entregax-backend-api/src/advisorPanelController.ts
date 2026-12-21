@@ -1302,15 +1302,19 @@ export const getAdvisorCommissions = async (req: Request, res: Response): Promis
     const FECHA_COBRABLE =
       `(COALESCE(ac.client_paid_at, ac.created_at) AT TIME ZONE 'UTC' AT TIME ZONE 'America/Monterrey')`;
     const POBOX_PAID = `pp_x.status IN ('completed','paid') AND (LOWER(COALESCE(pp_x.payment_method,'')) <> 'credit' OR COALESCE(pp_x.credit_settled,false) = true)`;
-    const PAID_ORDER_FILTER = `AND (
-        ac.service_type <> 'pobox_usa_mx'
+    // Predicado booleano "la orden del cliente ya está pagada" (sin el AND
+    // inicial), para poder usarlo tanto como filtro (PAID_ORDER_FILTER) como
+    // negado (1237: el bucket de comisiones cuya orden aún NO se paga).
+    const PAID_ORDER_PRED = `(
+        (ac.service_type <> 'pobox_usa_mx'
         OR EXISTS (SELECT 1 FROM pobox_payments pp_x WHERE pp_x.package_ids @> to_jsonb(ac.shipment_id) AND ${POBOX_PAID})
         OR EXISTS (SELECT 1 FROM pobox_payments pp_x JOIN packages pk ON pk.pobox_payment_id = pp_x.id WHERE pk.id = ac.shipment_id AND ${POBOX_PAID})
-        OR EXISTS (SELECT 1 FROM pobox_payments pp_x JOIN packages pk2 ON NULLIF(pk2.payment_reference,'') = pp_x.payment_reference WHERE pk2.id = ac.shipment_id AND ${POBOX_PAID})
-    )
-    AND ${AEREO_PAID_ORDER_SQL}
-    AND ${XPAY_COMPLETED_SQL}
-    AND ${GEX_PAID_SQL}`;
+        OR EXISTS (SELECT 1 FROM pobox_payments pp_x JOIN packages pk2 ON NULLIF(pk2.payment_reference,'') = pp_x.payment_reference WHERE pk2.id = ac.shipment_id AND ${POBOX_PAID}))
+        AND ${AEREO_PAID_ORDER_SQL}
+        AND ${XPAY_COMPLETED_SQL}
+        AND ${GEX_PAID_SQL}
+    )`;
+    const PAID_ORDER_FILTER = `AND ${PAID_ORDER_PRED}`;
 
     // Helper: agrega condiciones de fecha/servicio/estado a una query (empuja params).
     const extraFilter = (params: any[]): string => {
@@ -1416,6 +1420,28 @@ export const getAdvisorCommissions = async (req: Request, res: Response): Promis
       ${PAID_ORDER_FILTER}
     `, totalsParams);
 
+    // ─── 1237: "En espera de pago del cliente" (orden sin pagar) ───
+    // Las comisiones cuya ORDEN del cliente todavía no se paga las elimina
+    // PAID_ORDER_FILTER por completo: no aparecían en ningún lado y el asesor
+    // creía que faltaba su comisión (caso reportado: decenas de guías PO Box de
+    // un cliente cuya orden seguía sin pagarse). Este
+    // bucket las cuenta aparte, SOLO informativo: no es cobrable y no suma a "Por
+    // Cobrar". Se libera solo cuando el cliente paga su orden. No incluye crédito
+    // liquidable (eso es creditHold) ni penalizadas.
+    const awParams: any[] = [advisorId];
+    let awExtra = '';
+    if (fromDate) { awParams.push(fromDate); awExtra += ` AND ${FECHA_COBRABLE}::date >= $${awParams.length}::date`; }
+    if (toDate) { awParams.push(toDate); awExtra += ` AND ${FECHA_COBRABLE}::date <= $${awParams.length}::date`; }
+    if (svcTypeParam) { awParams.push(svcTypeParam); awExtra += ` AND ac.service_type = $${awParams.length}`; }
+    const awaitingOrderRes = await pool.query(`
+      SELECT COUNT(*) AS n, COALESCE(SUM(ac.commission_amount_mxn), 0) AS monto
+      FROM advisor_commissions ac
+      WHERE ac.advisor_id = $1 AND COALESCE(ac.penalized, false) = false
+        AND ac.status = 'pending' AND ${EN_CREDITO} = FALSE
+        AND NOT ${PAID_ORDER_PRED}
+        ${awExtra}
+    `, awParams).catch(() => ({ rows: [{ n: 0, monto: 0 }] }));
+
     // Totales del OVERRIDE (lo que gana como líder por sus subasesores)
     const overrideTotal = subAdvisorsRes.rows.reduce((s, r) => s + (parseFloat(r.override_total) || 0), 0);
     const overridePending = subAdvisorsRes.rows.reduce((s, r) => s + (parseFloat(r.override_pending) || 0), 0);
@@ -1507,6 +1533,10 @@ export const getAdvisorCommissions = async (req: Request, res: Response): Promis
         pendingCount: parseInt(totals.pending_count) || 0,
         creditHoldCount: parseInt(totals.credit_hold_count) || 0,
         paidCount: parseInt(totals.paid_count) || 0,
+        // 1237: comisiones retenidas porque el cliente aún no paga su orden.
+        // Informativo: no es cobrable, se libera cuando el cliente paga.
+        awaitingOrderCommission: parseFloat(awaitingOrderRes.rows[0]?.monto) || 0,
+        awaitingOrderCount: parseInt(awaitingOrderRes.rows[0]?.n) || 0,
       },
       // Override que gana como líder por sus subasesores + desglose por cada uno.
       leaderOverride: {

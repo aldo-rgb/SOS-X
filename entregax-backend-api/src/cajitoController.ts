@@ -753,7 +753,7 @@ export const TOOLS: ToolDef[] = [
         // (inbound_tracking) y el corto de 10 dígitos que ve el cliente
         // (secondary_tracking), que es el que se pega en los tickets.
         const dhl = await pool.query(
-          `SELECT d.id, d.inbound_tracking, d.secondary_tracking, d.box_id, d.status,
+          `SELECT d.id, d.user_id, d.inbound_tracking, d.secondary_tracking, d.box_id, d.status,
                   d.weight_kg, d.product_type, d.description,
                   d.national_carrier, d.national_tracking,
                   COALESCE(d.national_cost_mxn, 0) AS flete_nacional,
@@ -771,13 +771,38 @@ export const TOOLS: ToolDef[] = [
         ).catch(() => ({ rows: [] as any[] }));
 
         if (dhl.rows.length) {
+          // 1269: una guía DHL "pagada" de un cliente a crédito confunde al
+          // asesor —cree que entró efectivo— cuando en realidad se liberó contra
+          // su línea de crédito DHL. Aclaramos la FORMA de pago sin mover nada:
+          // si el cliente tiene línea dhl_liberacion con crédito usado, la guía
+          // marcada como pagada está "a crédito", no cobrada en efectivo.
+          const userIds = Array.from(new Set(dhl.rows.map((r: any) => Number(r.user_id)).filter(Boolean)));
+          const credRows = userIds.length ? (await pool.query(
+            `SELECT user_id, credit_limit, used_credit FROM user_service_credits
+              WHERE service = 'dhl_liberacion' AND user_id = ANY($1::int[])`,
+            [userIds]
+          ).catch(() => ({ rows: [] as any[] }))).rows : [];
+          const credByUser = new Map<number, any>(credRows.map((c: any) => [Number(c.user_id), c]));
+          let algunaACredito = false;
+          for (const r of dhl.rows) {
+            const c = credByUser.get(Number(r.user_id));
+            const esClienteCredito = c && Number(c.credit_limit) > 0;
+            if (r.pagada && esClienteCredito) {
+              r.forma_pago = 'crédito';
+              r.pago_detalle = `Marcada como pagada/liberada, pero este cliente opera con CRÉDITO DHL (usa $${Number(c.used_credit).toLocaleString('es-MX')} de $${Number(c.credit_limit).toLocaleString('es-MX')}). Es muy probable que se haya cargado a su crédito y NO cobrado en efectivo; confirmar en Cobranza/cartera.`;
+              algunaACredito = true;
+            } else if (r.pagada) {
+              r.forma_pago = 'contado';
+            }
+          }
           return {
             found: true,
             servicio: 'DHL',
             guias_dhl: dhl.rows,
             nota: 'Son guías DHL: viven en otra tabla que las de PO Box y aéreo, por eso traen '
                 + 'dos números (el JJD largo de origen y el corto que ve el cliente). '
-                + 'El estado "received_mty" significa que está en CEDIS MTY, todavía sin entregar.',
+                + 'El estado "received_mty" significa que está en CEDIS MTY, todavía sin entregar.'
+                + (algunaACredito ? ' OJO: hay guía(s) de un cliente a CRÉDITO DHL marcadas como pagadas; "pagada" ahí significa liberada contra su crédito, no que haya entrado efectivo.' : ''),
           };
         }
 

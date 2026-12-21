@@ -329,6 +329,9 @@ interface CommissionData {
     pendingCount: number;
     creditHoldCount?: number;
     paidCount: number;
+    /** 1237: comisión retenida porque el cliente aún no paga su ORDEN. Informativa. */
+    awaitingOrderCommission?: number;
+    awaitingOrderCount?: number;
   };
   leaderOverride?: { total: number; pending: number; creditHold?: number; paid: number; subCount: number };
   subAdvisors?: CommissionSubAdvisor[];
@@ -6129,6 +6132,24 @@ export default function DashboardAdvisor() {
                   </Typography>
                   <Typography variant="caption" color="text.secondary">
                     {c.totals.creditHoldCount || 0} comisiones · esperando al cliente
+                  </Typography>
+                </Paper>
+                </Tooltip>
+              </Grid>
+            )}
+            {/* 1237: comisiones que no aparecían en ningún lado porque la orden
+                del cliente aún no se paga. Ahora el asesor las ve y sabe por qué
+                no se le pagan todavía. Informativo: no suma a "Por cobrar". */}
+            {(c.totals.awaitingOrderCommission || 0) > 0 && (
+              <Grid size={{ xs: 6, md: 3 }}>
+                <Tooltip title="Comisiones de envíos cuya ORDEN de pago el cliente todavía no liquida. No son cobrables aún: pasan a “Por cobrar” en cuanto el cliente paga su orden.">
+                <Paper sx={{ p: 2, borderRadius: 2, borderLeft: 4, borderColor: '#B07206', textAlign: 'center' }}>
+                  <Typography variant="caption" color="text.secondary">En espera de pago del cliente</Typography>
+                  <Typography variant="h5" fontWeight={700} sx={{ color: '#B07206' }}>
+                    {formatMXN(c.totals.awaitingOrderCommission || 0)}
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    {c.totals.awaitingOrderCount || 0} comisiones · el cliente no ha pagado su orden
                   </Typography>
                 </Paper>
                 </Tooltip>
