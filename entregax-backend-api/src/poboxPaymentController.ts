@@ -2626,7 +2626,13 @@ export const getPoboxPaymentHistory = async (req: AuthRequest, res: Response): P
                     for (const id of pkgIds) {
                         const pkg = topPkgById.get(id);
                         if (!pkg) continue;
-                        cost_breakdown.paqueteria += Number(pkg.national_shipping_cost) || 0;
+                        // Aereo/TDI: la ultima milla YA va incluida en el flete
+                        // aereo, asi que no se cobra envio nacional aparte (aunque
+                        // national_shipping_cost traiga el $400 de eVISA). El total
+                        // ya lo excluye; se omite del desglose para no mostrarle al
+                        // cliente el apartado fantasma de envio nacional (tarea 1275).
+                        const esAereoTdi = /AIR|TDI/i.test(String(pkg.service_type || ''));
+                        if (!esAereoTdi) cost_breakdown.paqueteria += Number(pkg.national_shipping_cost) || 0;
                         cost_breakdown.gex += Number(pkg.gex_total_cost) || 0;
                     }
                     // Cargos extra: trackings de master + hijas

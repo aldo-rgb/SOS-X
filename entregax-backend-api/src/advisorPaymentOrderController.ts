@@ -1555,11 +1555,19 @@ export const getAdvisorPaymentOrderDetail = async (req: Request, res: Response):
           SELECT COALESCE(national_shipping_cost, 0) AS ship,
                  COALESCE(gex_total_cost, 0) AS gex,
                  COALESCE(is_collect, false) AS is_collect,
-                 COALESCE(NULLIF(collect_carrier,''), NULLIF(national_carrier,'')) AS carrier
+                 COALESCE(NULLIF(collect_carrier,''), NULLIF(national_carrier,'')) AS carrier,
+                 service_type::text AS svc
           FROM packages WHERE id = ANY($1::int[])
         `, [pkgIds]);
         for (const r of topRes.rows) {
-          cost_breakdown.paqueteria += Number(r.ship) || 0;
+          // Aereo/TDI: la ultima milla YA va incluida en el flete aereo, asi que
+          // no se cobra envio nacional aparte (aun con national_shipping_cost
+          // guardado, p. ej. el $400 de eVISA). El total canonico ya lo excluye
+          // (FLETE_INCLUYE_ENTREGA); aqui se omite del desglose para que NO
+          // aparezca el apartado fantasma de "Envio nacional" que confunde al
+          // cliente aunque no sume al total (tarea 1275).
+          const esAereoTdi = /AIR|TDI/i.test(String(r.svc || ''));
+          if (!esAereoTdi) cost_breakdown.paqueteria += Number(r.ship) || 0;
           cost_breakdown.gex += Number(r.gex) || 0;
           if (r.is_collect) {
             cost_breakdown.paqueteria_collect = true;
