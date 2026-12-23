@@ -469,6 +469,25 @@ export async function calcularRecosteo(
       usdNuevo = redondea(pesoCobrable * porKg);
     }
 
+    // PISO DURO Start Up (enfoque A, tarea 1167). Toda guia aerea <=15 kg sin
+    // tarifa de cliente cobra como MINIMO su tramo Start Up: se toma el mayor
+    // entre lo calculado por kilo y el tramo. Cierra en un solo lugar la fuga
+    // de las guias que entraron en peso 0 y se completaron despues
+    // (rellenarMedidasFaltantes recostea por kilo) y la de un recosteo manual
+    // sin prender el interruptor. No pisa una captura a mano, ni una guia con
+    // tarifa de cliente, ni una que ya quedo en Start Up por tramo.
+    if (
+      !hayManual
+      && startUpQueLeToca
+      && tipoNuevo !== 'SU'
+      && usdNuevo < startUpQueLeToca.usd - 0.01
+    ) {
+      usdNuevo = startUpQueLeToca.usd;
+      porKg = startUpQueLeToca.porKg;
+      tipoNuevo = 'SU';
+      origenTarifa = `piso Start Up: tramo de ${pesoCobrable} kg cobrables`;
+    }
+
     // --- candados ---
     let bloqueo: string | null = null;
     if (num(r.pagado) > 0) bloqueo = 'ya tiene pago aplicado';
