@@ -3117,9 +3117,32 @@ export const paqueteriaHandoffScan = async (req: Request, res: Response): Promis
                 });
             }
 
+            // 1263: destino de la caja. La app agrupa la "guía sugerida del
+            // embarque" por embarque + destino. Un embarque partido a dos
+            // ciudades viaja con dos guías de courier distintas; agrupar solo
+            // por embarque le ofrecía a una caja de Chihuahua la guía de MTY y
+            // viceversa, revolviendo los destinos (TKT-2026-4272). Con el
+            // destino en la respuesta, la sugerencia solo salta entre cajas que
+            // van al MISMO lugar. Si no se puede resolver, queda '' y la app cae
+            // al comportamiento anterior (sin regresión).
+            let destino = '';
+            try {
+                const dq = await pool.query(
+                    `SELECT LOWER(TRIM(COALESCE(a.city, ''))) AS city,
+                            LOWER(TRIM(COALESCE(to_jsonb(p)->>'national_delivery_zip', ''))) AS zip
+                       FROM packages p
+                       LEFT JOIN addresses a ON a.id = p.assigned_address_id
+                      WHERE p.id = $1`,
+                    [pkg.id]
+                );
+                const d = dq.rows[0] || {};
+                destino = String(d.city || d.zip || '');
+            } catch { /* sin destino: la app agrupa solo por embarque, como antes */ }
+
             return res.json({
                 success: true, phase: 'internal', packageId: pkg.id,
                 tracking: pkg.tracking_number, nationalTracking: pkg.national_tracking || null,
+                destino,
                 message: `✅ Guía interna OK. Ahora escanea la guía de ${carrier}`
             });
         }

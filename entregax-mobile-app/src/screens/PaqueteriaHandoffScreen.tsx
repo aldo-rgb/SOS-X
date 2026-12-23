@@ -124,6 +124,9 @@ export default function PaqueteriaHandoffScreen({ navigation, route }: any) {
   const scanPhaseRef = useRef<ScanPhase>('internal');
   const confirmedIdRef = useRef<number | string | null>(null);
   const confirmedTrackingRef = useRef<string>('');
+  // 1263: destino de la caja en curso, para agrupar la guía sugerida por
+  // embarque + destino (un embarque partido a 2 ciudades lleva 2 guías).
+  const confirmedDestinoRef = useRef<string>('');
   const enVueloRef = useRef(false);
   // Espejo de la lista de procesados.
   //
@@ -145,6 +148,14 @@ export default function PaqueteriaHandoffScreen({ navigation, route }: any) {
   const guiaPorEmbarque = useRef<Record<string, string>>({});
   const raizEmbarque = (t: string): string =>
     String(t || '').toUpperCase().trim().replace(/-\d{1,4}$/, '');
+  // 1263: clave de la guía sugerida = raíz del embarque + destino. Así la
+  // sugerencia de "usar la misma guía" solo salta entre cajas del MISMO
+  // embarque que van al MISMO destino. Sin destino (app/servidor viejo) la
+  // clave queda solo con la raíz, igual que antes (sin regresión).
+  const claveEmbarque = (t: string, destino: string | null | undefined): string => {
+    const d = String(destino || '').toLowerCase().trim();
+    return d ? `${raizEmbarque(t)}|${d}` : raizEmbarque(t);
+  };
 
   const completedRef = useRef<CompletedPkg[]>([]);
   const yaEstaProcesada = (id: number | string): boolean =>
@@ -269,6 +280,7 @@ export default function PaqueteriaHandoffScreen({ navigation, route }: any) {
     scanPhaseRef.current = 'internal';
     confirmedIdRef.current = null;
     confirmedTrackingRef.current = '';
+    confirmedDestinoRef.current = '';
     setScanPhase('internal');
     setConfirmedPackageId(null);
     setConfirmedTracking('');
@@ -400,13 +412,14 @@ export default function PaqueteriaHandoffScreen({ navigation, route }: any) {
           // Phase 1 done — ask for carrier guide
           confirmedIdRef.current = res.data.packageId;
           confirmedTrackingRef.current = res.data.tracking;
+          confirmedDestinoRef.current = String(res.data.destino || '');
           scanPhaseRef.current = 'external';
           setConfirmedPackageId(res.data.packageId);
           setConfirmedTracking(res.data.tracking);
           setScanPhase('external');
           setManualCode('');
           const yaLaTrae = String(res.data.nationalTracking || '').trim();
-          const deSuEmbarque = guiaPorEmbarque.current[raizEmbarque(res.data.tracking)] || '';
+          const deSuEmbarque = guiaPorEmbarque.current[claveEmbarque(res.data.tracking, res.data.destino)] || '';
           setGuiaSugerida(yaLaTrae || deSuEmbarque);
           showFeedback('ok', `✅ ${res.data.tracking} — Ahora escanea guía de ${carrierLabel(carrier)}`);
           setTimeout(() => inputRef.current?.focus(), 300);
@@ -435,7 +448,7 @@ export default function PaqueteriaHandoffScreen({ navigation, route }: any) {
             externalTracking: code.trim(),
           });
         }
-        guiaPorEmbarque.current[raizEmbarque(destinoTracking)] = code.trim();
+        guiaPorEmbarque.current[claveEmbarque(destinoTracking, confirmedDestinoRef.current)] = code.trim();
         // Si la guía iba "por cobrar" y salió por una paquetería prepagada, el
         // servidor devuelve el cargo que falta por cobrar: hay que verlo aquí,
         // no enterarse días después (TKT-2026-2709).
