@@ -651,34 +651,44 @@ export default function AdvisorDashboardScreen({ navigation, route }: any) {
                   <Ionicons name="close" size={22} color="#666" />
                 </TouchableOpacity>
               </View>
-              {/* Search */}
-              <View style={{ flexDirection: 'row', alignItems: 'center', marginHorizontal: 16, marginBottom: 10, backgroundColor: '#F4F4F6', borderRadius: 10, paddingHorizontal: 10, height: 40 }}>
-                <Ionicons name="search-outline" size={16} color="#999" />
-                <TextInput
-                  style={{ flex: 1, marginLeft: 8, fontSize: 14, color: BLACK }}
-                  placeholder="Buscar cliente..."
-                  placeholderTextColor="#BBB"
-                  value={transitClientSearch}
-                  onChangeText={setTransitClientSearch}
-                />
-              </View>
-              {/* List */}
-              {transitClientsLoading ? (
-                <View style={{ paddingVertical: 40, alignItems: 'center' }}>
-                  <ActivityIndicator size="small" color={ORANGE} />
-                  <Text style={{ color: '#999', marginTop: 10, fontSize: 13 }}>Cargando clientes...</Text>
+              {/* Buscador + lista en UN SOLO ScrollView: el TextInput enfocado y
+                  los resultados comparten el mismo scope de keyboardShouldPersistTaps.
+                  Antes el buscador vivia FUERA del scroll de resultados, asi que iOS
+                  se robaba el primer toque para cerrar el teclado y tocar un resultado
+                  quedaba en 2 pasos (tarea 1202). El buscador va como header sticky
+                  para quedarse fijo arriba al desplazar. */}
+              <ScrollView
+                keyboardShouldPersistTaps="handled"
+                keyboardDismissMode="none"
+                stickyHeaderIndices={[0]}
+                contentContainerStyle={{ paddingBottom: 24 }}
+              >
+                {/* Search (sticky) */}
+                <View style={{ backgroundColor: '#fff', paddingHorizontal: 16, paddingBottom: 10 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: '#F4F4F6', borderRadius: 10, paddingHorizontal: 10, height: 40 }}>
+                    <Ionicons name="search-outline" size={16} color="#999" />
+                    <TextInput
+                      style={{ flex: 1, marginLeft: 8, fontSize: 14, color: BLACK }}
+                      placeholder="Buscar cliente..."
+                      placeholderTextColor="#BBB"
+                      value={transitClientSearch}
+                      onChangeText={setTransitClientSearch}
+                    />
+                  </View>
                 </View>
-              ) : transitClients.length === 0 ? (
-                <View style={{ paddingVertical: 40, alignItems: 'center' }}>
-                  <Ionicons name="airplane-outline" size={40} color="#DDD" />
-                  <Text style={{ color: '#999', marginTop: 10, fontSize: 13 }}>Sin embarques en tránsito</Text>
-                </View>
-              ) : (
-                <ScrollView keyboardShouldPersistTaps="always" style={{ paddingHorizontal: 16 }} contentContainerStyle={{ paddingBottom: 24 }}>
-                  {/* keyboardShouldPersistTaps="always" + sin keyboardDismissMode:
-                      tocar un resultado con el teclado ABIERTO lo selecciona y abre
-                      en UN solo paso. Antes el on-drag interpretaba el tap como
-                      arrastre y solo cerraba el teclado (quedaba en 2 pasos, 1202). */}
+                {/* List */}
+                {transitClientsLoading ? (
+                  <View style={{ paddingVertical: 40, alignItems: 'center' }}>
+                    <ActivityIndicator size="small" color={ORANGE} />
+                    <Text style={{ color: '#999', marginTop: 10, fontSize: 13 }}>Cargando clientes...</Text>
+                  </View>
+                ) : transitClients.length === 0 ? (
+                  <View style={{ paddingVertical: 40, alignItems: 'center' }}>
+                    <Ionicons name="airplane-outline" size={40} color="#DDD" />
+                    <Text style={{ color: '#999', marginTop: 10, fontSize: 13 }}>Sin embarques en tránsito</Text>
+                  </View>
+                ) : (
+                  <View style={{ paddingHorizontal: 16 }}>
                   {transitClients
                     .filter(c => {
                       const q = transitClientSearch.toLowerCase();
@@ -709,8 +719,9 @@ export default function AdvisorDashboardScreen({ navigation, route }: any) {
                       </TouchableOpacity>
                     ))
                   }
-                </ScrollView>
-              )}
+                  </View>
+                )}
+              </ScrollView>
             </View>
           </KeyboardAvoidingView>
         </Modal>
