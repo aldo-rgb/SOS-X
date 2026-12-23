@@ -2911,7 +2911,14 @@ export const paqueteriaHandoffScan = async (req: Request, res: Response): Promis
                 if (dhlRes.rows.length === 1) {
                     const d = dhlRes.rows[0];
                     const normCarrier = (c: any) => String(c || '').toLowerCase().replace(/[\s_-]+/g, '');
-                    const dc = normCarrier(d.national_carrier), rc = normCarrier(carrier);
+                    // Variantes COD/por cobrar de Paquete Express (pqtx_cod, pqtx,
+                    // paquete_express_pc) empatan con "paquete_express" (tarea 1267).
+                    const canonCarrier = (c: any) => {
+                        const n = normCarrier(c);
+                        if (/^(pqtx|paquetexpress|paqueteexpress)/.test(n)) return 'paqueteexpress';
+                        return n;
+                    };
+                    const dc = canonCarrier(d.national_carrier), rc = canonCarrier(carrier);
                     if (rc && dc && !dc.includes(rc) && !rc.includes(dc)) {
                         return res.status(400).json({ error: `⚠️ Esta guía es de ${d.national_carrier || 'otra paquetería'}, no de ${carrier}` });
                     }
@@ -3051,8 +3058,19 @@ export const paqueteriaHandoffScan = async (req: Request, res: Response): Promis
             // 'Paquete Express' y 'paquete-express' son la MISMA paquetería. Sin esto
             // daba falso "esta guía es de paquete_express, no de Paquete Express".
             const normCarrier = (c: any) => String(c || '').toLowerCase().replace(/[\s_-]+/g, '');
-            const pkgCarrier = normCarrier(pkg.national_carrier);
-            const reqCarrier = normCarrier(carrier);
+            // Paquete Express tiene variantes COD / por cobrar guardadas con otra
+            // clave: 'pqtx_cod', 'pqtx', 'paquete_express_pc'. Al dar salida el
+            // operador elige "Paquete Express" ('paquete_express'), y el cotejo
+            // crudo las dejaba como paqueterias distintas -> "esta guia es de
+            // pqtx_cod, no de Paquete Express" y la caja se quedaba sin salida
+            // (tarea 1267). Se canonizan todas a Paquete Express antes de comparar.
+            const canonCarrier = (c: any) => {
+                const n = normCarrier(c);
+                if (/^(pqtx|paquetexpress|paqueteexpress)/.test(n)) return 'paqueteexpress';
+                return n;
+            };
+            const pkgCarrier = canonCarrier(pkg.national_carrier);
+            const reqCarrier = canonCarrier(carrier);
             if (reqCarrier && pkgCarrier && !pkgCarrier.includes(reqCarrier) && !reqCarrier.includes(pkgCarrier)) {
                 return res.status(400).json({
                     error: `⚠️ Esta guía es de ${pkg.national_carrier || 'otra paquetería'}, no de ${carrier}`
