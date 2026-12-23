@@ -657,8 +657,14 @@ export default function AdvisorDashboardScreen({ navigation, route }: any) {
                   se robaba el primer toque para cerrar el teclado y tocar un resultado
                   quedaba en 2 pasos (tarea 1202). El buscador va como header sticky
                   para quedarse fijo arriba al desplazar. */}
+              {/* keyboardShouldPersistTaps="always": con "handled" iOS seguia
+                  consumiendo el PRIMER toque sobre un resultado para cerrar el
+                  teclado (y el KeyboardAvoidingView bajaba la hoja), dejando la
+                  seleccion en 2 pasos. Con "always" el ScrollView NUNCA cierra
+                  el teclado por un toque y el onPress del card dispara al primer
+                  toque con el teclado abierto (tarea 1202, 4o intento). */}
               <ScrollView
-                keyboardShouldPersistTaps="handled"
+                keyboardShouldPersistTaps="always"
                 keyboardDismissMode="none"
                 stickyHeaderIndices={[0]}
                 contentContainerStyle={{ paddingBottom: 24 }}
