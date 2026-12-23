@@ -700,10 +700,21 @@ export const getAdvisorShipments = async (req: Request, res: Response): Promise<
             )
           WHEN p.service_type = 'POBOX_USA' THEN
             COALESCE(NULLIF(p.pobox_service_cost, 0), NULLIF(p.assigned_cost_mxn, 0), NULLIF(p.saldo_pendiente, 0), 0)
+          WHEN UPPER(p.service_type::text) IN ('AIR_CHN_MX', 'TDI_EXPRESS', 'TDI_AEREO') THEN
+            -- Aéreo/TDI: el precio AUTORITATIVO es air_sale_price (USD) × TC,
+            -- IGUAL que totalCanonicoDeOrden y el rastreo de Cajito (tarea 1272).
+            -- assigned_cost_mxn NO va primero: en estas guías se queda stale (un
+            -- $400 de un flete que en aéreo ya va dentro) y la Nueva Orden del
+            -- asesor mostraba $400 en una guía de $350 USD. La última milla ya va
+            -- en el aéreo, así que no se suma flete aparte. Solo se cae a
+            -- assigned_cost_mxn si no hay air_sale_price (p. ej. maestro sin sumar).
+            COALESCE(
+              NULLIF(p.air_sale_price, 0) * COALESCE(NULLIF(p.registered_exchange_rate, 0),
+                (SELECT tipo_cambio_final FROM exchange_rate_config WHERE servicio = 'tdi' AND estado = true LIMIT 1), 1),
+              NULLIF(p.assigned_cost_mxn, 0),
+              NULLIF(p.saldo_pendiente, 0),
+              0)
           ELSE
-            -- Aéreo/TDI sin costear: air_sale_price está en USD → convertir a MXN
-            -- (× TC de la guía si existe, si no el TC aéreo vigente). Sin esto se
-            -- mostraba el USD como pesos en la Nueva Orden CTZ.
             COALESCE(
               NULLIF(p.assigned_cost_mxn, 0),
               NULLIF(p.saldo_pendiente, 0),
