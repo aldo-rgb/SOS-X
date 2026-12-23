@@ -1897,6 +1897,27 @@ export const confirmDelivery = async (req: Request, res: Response): Promise<any>
             values
         );
 
+        // 4.a REPACK: el paquete entregado ES el master de un reempaque —UNA caja
+        // fisica con N guias consolidadas dentro—. Al entregar el master, sus
+        // hijas se marcan entregadas tambien, igual que al cargar van en ruta
+        // juntas (tareas 1216/1271). Sin esto las guias originales quedaban en
+        // ruta para siempre aunque el reempaque ya se entrego.
+        if (/^US-REPACK-/i.test(String(pkg.tracking_internal || ''))) {
+            try {
+                const repackSet = [`${statusColumn} = '${finalStatus}'`, 'updated_at = NOW()'];
+                if (hasEnumStatusColumn) repackSet.push(`status = '${finalStatus}'`);
+                if (hasDeliveredAtColumn) repackSet.push('delivered_at = NOW()');
+                await pool.query(
+                    `UPDATE packages SET ${repackSet.join(', ')}
+                      WHERE master_id = $1
+                        AND COALESCE(${statusColumn}::text, '') NOT IN ('delivered', 'sent', 'shipped')`,
+                    [pkg.id]
+                );
+            } catch (propErr) {
+                console.warn('No se pudo propagar la entrega a las hijas del repack:', propErr);
+            }
+        }
+
         // 4.b PROPAGAR AL MASTER: si todas las hijas están entregadas, marcar el master también.
         try {
             const masterRes = await pool.query(
@@ -2350,6 +2371,7 @@ export const verifyPackageForDelivery = async (req: Request, res: Response): Pro
                 ${NATIONAL_CARRIER_SQL}                                       AS national_carrier,
                 u.full_name                                                   AS assigned_driver_name,
                 (SELECT COUNT(*)::int FROM packages c WHERE c.master_id = p.id) AS children_count,
+                (UPPER(COALESCE(p.tracking_internal, '')) LIKE 'US-REPACK-%')  AS is_repack,
                 COALESCE(
                     (SELECT ARRAY_AGG(
                         COALESCE(to_jsonb(c)->>'tracking_internal', to_jsonb(c)->>'tracking_provider')
@@ -2474,8 +2496,15 @@ export const verifyPackageForDelivery = async (req: Request, res: Response): Pro
             });
         }
 
-        // Bloquear masters con hijos
-        if (pkg.children_count > 0) {
+        // Bloquear masters con hijos — SALVO reempaques (US-REPACK-*).
+        //
+        // Un reempaque es UNA sola caja fisica: sus "hijas" son las guias
+        // originales que quedaron consolidadas DENTRO, no cajas que viajen por
+        // separado. El chofer entrega el reempaque escaneando el master, igual
+        // que la pantalla de cargar ya lo acepta tal cual. Antes esto le exigia
+        // escanear 11-12 guias inexistentes y no podia dar salida/entrega
+        // (tarea 1271).
+        if (pkg.children_count > 0 && !pkg.is_repack) {
             const childGuides: string[] = pkg.child_guides || [];
             return res.status(400).json({
                 error: `⚠️ ${pkg.tracking_number} tiene ${pkg.children_count} cajas. Escanea cada caja: ${childGuides.slice(0, 3).join(', ')}${childGuides.length > 3 ? '…' : ''}`,
