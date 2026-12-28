@@ -74,6 +74,15 @@ export async function totalCanonicoDeOrden(
                  AND UPPER(COALESCE(p.tracking_internal, '')) LIKE 'US-REPACK-%'
               THEN COALESCE(NULLIF(p.pobox_venta_usd, 0), 0)
                    * COALESCE(NULLIF(p.registered_exchange_rate, 0), NULLIF($2::numeric, 0), 1)
+            -- PO Box PICK UP en USA: el cliente recoge en Hidalgo TX y NO se cobra
+            -- la tarifa PO Box ni el flete: SOLO la maniobra de $3 USD por caja, que
+            -- el flujo de instrucciones ya sella en assigned_cost_mxn (= $3 x cajas x
+            -- TC). Sin esta rama el total tomaba pobox_service_cost (tarifa completa)
+            -- y ademas sumaba el flete, cobrando de mas (tarea 1285). El flete se pone
+            -- en 0 abajo para estas guias. Se detecta por national_carrier.
+            WHEN p.service_type::text = 'POBOX_USA'
+                 AND COALESCE(p.national_carrier, '') = 'pickup_hidalgo'
+              THEN COALESCE(NULLIF(p.assigned_cost_mxn, 0), NULLIF(p.national_shipping_cost, 0), 0)
             -- PO Box normal: la base es pobox_service_cost (sellado en recepcion con
             -- el TC registrado), NO assigned_cost_mxn. Algunas rutas recalculan
             -- assigned_cost_mxn con el TC del DIA al asignar instrucciones, asi que se
@@ -116,12 +125,18 @@ export async function totalCanonicoDeOrden(
          -- Sumar las hijas duplicaba el flete: US-8616703555 (2 cajas x $800 por
          -- guia) cobraba $1,600 cuando el flete real de la entrega es $800
          -- (tarea 1218, mismo origen que 1209/1211/1217).
-         COALESCE(
+         -- Pick Up en USA: la maniobra de $3 USD YA es la base (arriba) y vive
+         -- tambien en national_shipping_cost; si se sumara aqui como flete se
+         -- cobraria dos veces. Por eso el flete de una guia pickup es 0 (tarea 1285).
+         CASE WHEN p.service_type::text = 'POBOX_USA'
+                   AND COALESCE(p.national_carrier, '') = 'pickup_hidalgo'
+              THEN 0
+         ELSE COALESCE(
            NULLIF(p.national_shipping_cost, 0),
            (SELECT MAX(COALESCE(c.national_shipping_cost, 0))
               FROM packages c WHERE c.master_id = p.id),
            0
-         )::numeric AS flete,
+         ) END::numeric AS flete,
          COALESCE(p.gex_total_cost, 0)::numeric AS gex
        FROM packages p WHERE p.id = ANY($1::int[])
      )
