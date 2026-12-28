@@ -241,7 +241,11 @@ export async function generateCommissionForShipment(
     } else if (shipmentType === 'DHL') {
       const res = await pool.query(`
         SELECT ds.user_id, ds.inbound_tracking as tracking_number,
-               COALESCE(ds.monto_pagado, ds.total_cost_mxn, 0) as payment_amount
+               -- 🏷️ La comisión de Liberación DHL va SOLO sobre la liberación,
+               -- sin el envío nacional (tarea 1289, misma regla que PO Box 894:
+               -- el flete nacional es costo de paso, no margen, y no comisiona).
+               -- total_cost_mxn = import_cost_mxn (liberación) + national_cost_mxn.
+               GREATEST(COALESCE(ds.monto_pagado, ds.total_cost_mxn, 0) - COALESCE(ds.national_cost_mxn, 0), 0) as payment_amount
         FROM dhl_shipments ds
         WHERE ds.id = $1
           AND (COALESCE(ds.saldo_pendiente, 0) <= 0.01 AND COALESCE(ds.monto_pagado, 0) > 0)
