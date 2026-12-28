@@ -165,8 +165,16 @@ export async function generateCommissionForShipment(
                -- totalCanonicoDeOrden para cobrar: la comision y el cobro miden
                -- lo mismo.
                COALESCE(
-                 NULLIF(p.assigned_cost_mxn, 0),
+                 -- 🏷️ PO Box: la base de comisión es SOLO el servicio, sin el
+                 -- flete nacional (tarea 894, decisión de Neida/Christian: el
+                 -- flete que genera EntregaX es un costo de paso, no margen, y no
+                 -- debe comisionar). pobox_service_cost es el servicio puro;
+                 -- assigned_cost_mxn = servicio + flete. pobox_service_cost solo
+                 -- existe en guías PO Box (0 en aéreo/TDI/marítimo), así que
+                 -- ponerlo primero NO cambia la base de otros servicios: ahí vale
+                 -- 0 y la cadena cae a assigned_cost_mxn igual que antes.
                  NULLIF(p.pobox_service_cost, 0),
+                 NULLIF(p.assigned_cost_mxn, 0),
                  NULLIF(p.air_sale_price, 0) * COALESCE(
                    NULLIF(p.registered_exchange_rate, 0),
                    -- El de la NOTA con la que se cobro, antes que el vigente:
