@@ -91,7 +91,7 @@ export async function marcarSinComision(
  *
  * Agregar un servicio aqui lo habilita en los dos lados a la vez.
  */
-export const SERVICIOS_SINCRONIZABLES = ['maritimo', 'tdi_aereo', 'dhl'] as const;
+export const SERVICIOS_SINCRONIZABLES = ['maritimo', 'tdi_aereo', 'tdi_express', 'dhl'] as const;
 
 export function esServicioSincronizable(servicio: string): boolean {
   return (SERVICIOS_SINCRONIZABLES as readonly string[]).includes(servicio);

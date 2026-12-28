@@ -17913,9 +17913,15 @@ app.post('/api/packages/sync-from-entregax', authenticateToken, requireMinLevel(
           `SELECT id FROM dhl_shipments WHERE inbound_tracking = $1 OR secondary_tracking = $1`, [guia]);
         await marcar('DHL', dh.rows.map((r: any) => r.id));
       } else {
+        // TDI (aéreo/express): las cajas hijas cuelgan del master por master_id y
+        // llevan el sufijo -NNN en tracking_internal (child_no es solo 1..N), así
+        // que al marcar por la guía master hay que alcanzarlas por master_id; de
+        // lo contrario el candado de comisión y el pago solo tocan al master y las
+        // hijas quedan pendientes. El cascade solo dispara cuando $1 es un master.
         const pk = await pool.query(
           `SELECT id FROM packages
-            WHERE tracking_internal = $1 OR child_no = $1 OR child_no LIKE $1 || '-%'`, [guia]);
+            WHERE tracking_internal = $1 OR child_no = $1 OR child_no LIKE $1 || '-%'
+               OR master_id IN (SELECT id FROM packages WHERE tracking_internal = $1)`, [guia]);
         await marcar('PKG', pk.rows.map((r: any) => r.id));
       }
       console.log(`[sync-entregax] SINCRONIZACION sistema anterior por user ${req.user?.userId}: ${service} ${guia} -> ${safeNewStatus}, pagada sin comision.`);
@@ -18099,9 +18105,14 @@ app.post('/api/packages/sync-from-entregax', authenticateToken, requireMinLevel(
       }
       if (updates.length > 0) {
         params.push(guia);
-        // Para TDI Aéreo el guía del master es la base guía (sin sufijo -NNN); buscar también por LIKE
-        const pkgWhere = service === 'tdi_aereo'
-          ? `tracking_internal = $${params.length} OR child_no = $${params.length} OR child_no LIKE $${params.length} || '-%'`
+        // Para TDI (aéreo/express) el guía del master es la base guía (sin sufijo
+        // -NNN); las hijas cuelgan por master_id y llevan el sufijo en
+        // tracking_internal, así que hay que alcanzarlas por master_id. El cascade
+        // solo dispara cuando $N es un master (si es una hija, la subconsulta
+        // devuelve su propio id y ningún paquete lo tiene como master_id), así que
+        // el sync automático por-hija de EntregaX no contamina a las hermanas.
+        const pkgWhere = (service === 'tdi_aereo' || service === 'tdi_express')
+          ? `tracking_internal = $${params.length} OR child_no = $${params.length} OR child_no LIKE $${params.length} || '-%' OR master_id IN (SELECT id FROM packages WHERE tracking_internal = $${params.length})`
           : `tracking_internal = $${params.length} OR child_no = $${params.length}`;
         await pool.query(
           `UPDATE packages SET ${updates.join(', ')}, updated_at = NOW() WHERE ${pkgWhere}`,

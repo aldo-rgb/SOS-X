@@ -245,7 +245,7 @@ export default function ServiceInventoryPage() {
   // DHL se suma por las guías que los asesores mandaron mientras se terminaba
   // de liberar el servicio en la app: salieron, pero nunca se marcaron como
   // enviadas y siguen apareciendo pendientes (tarea 925).
-  const SERVICIOS_SINCRONIZABLES = ['tdi_aereo', 'maritimo', 'dhl'];
+  const SERVICIOS_SINCRONIZABLES = ['tdi_aereo', 'tdi_express', 'maritimo', 'dhl'];
   const serviciosVisibles = modoSincronizacion
     ? SERVICES.filter(s => SERVICIOS_SINCRONIZABLES.includes(s.key))
     : SERVICES;
