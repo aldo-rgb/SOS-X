@@ -106,6 +106,8 @@ import WarehouseHubPage from './pages/WarehouseHubPage';
 import AccountingHubPage from './pages/AccountingHubPage';
 import CobroExcepcionesPage from './pages/CobroExcepcionesPage';
 import ImpactoErroresPage from './pages/ImpactoErroresPage';
+import GuiasCompensadasPage from './pages/GuiasCompensadasPage';
+import VolunteerActivismIcon from '@mui/icons-material/VolunteerActivism';
 import PaymentOrdersHistoryPage from './pages/PaymentOrdersHistoryPage';
 import ReglasCobroPage from './pages/ReglasCobroPage';
 import SecurityIcon from '@mui/icons-material/Security';
@@ -258,6 +260,7 @@ const menuItemsConfig: Array<{
   { key: 'ordenesHistorial', icon: <ManageSearchIcon /> }, // Consulta de órdenes/cotizaciones (1241)
   { key: 'cobroExcepciones', icon: <ReportProblemIcon /> }, // Excepciones de cobro (1242)
   { key: 'impactoErrores', icon: <MonetizationOnIcon /> }, // Impacto de errores por familia (1248)
+  { key: 'guiasCompensadas', icon: <VolunteerActivismIcon /> }, // Guías compensadas (1282)
   { key: 'commissions', icon: <MonetizationOnIcon /> },
   { key: 'permissions', icon: <SecurityIcon /> },
   { key: 'legalDocs', icon: <DescriptionIcon /> }, // Documentos Legales - super_admin y abogado
@@ -867,12 +870,12 @@ function App() {
       
       // admin: Dashboard, Reportes Ventas, Usuarios, Herramientas (incluye Contabilidad/Tesoreria), Caja, Comisiones, Permisos
       if (role === 'admin') {
-        return ['dashboard', 'salesReport', 'clients', 'tasks', 'panels', 'cajaChicaGroup', 'commissions', 'permissions', 'cobroExcepciones', 'impactoErrores', 'ordenesHistorial', 'reglasCobro'].includes(item.key);
+        return ['dashboard', 'salesReport', 'clients', 'tasks', 'panels', 'cajaChicaGroup', 'commissions', 'permissions', 'cobroExcepciones', 'impactoErrores', 'guiasCompensadas', 'ordenesHistorial', 'reglasCobro'].includes(item.key);
       }
 
       // director: Dashboard, Herramientas (incluye Contabilidad/Tesorería), Caja CC, Comisiones, Empresas (solo Banco/Syncfy)
       if (role === 'director') {
-        return ['dashboard', 'tasks', 'panels', 'cajaChicaGroup', 'commissions', 'fiscal', 'cobroExcepciones', 'impactoErrores', 'ordenesHistorial', 'reglasCobro'].includes(item.key);
+        return ['dashboard', 'tasks', 'panels', 'cajaChicaGroup', 'commissions', 'fiscal', 'cobroExcepciones', 'impactoErrores', 'guiasCompensadas', 'ordenesHistorial', 'reglasCobro'].includes(item.key);
       }
 
       // finanzas: Dashboard, Herramientas (incluye Contabilidad/Tesorería), Caja CC
@@ -2151,6 +2154,7 @@ function App() {
       case 'ordenesHistorial': return <PaymentOrdersHistoryPage />; // Consulta de órdenes/cotizaciones (1241)
       case 'cobroExcepciones': return <CobroExcepcionesPage />; // Excepciones de cobro (1242)
       case 'impactoErrores': return <ImpactoErroresPage />; // Impacto de errores (1248)
+      case 'guiasCompensadas': return <GuiasCompensadasPage />; // Guías compensadas (1282)
       case 'commissions': return <CommissionsPage />; // Comisiones (incluye tipos de servicio)
       case 'cajaChica': return <CajaChicaPage />; // Caja CC (fallback legacy)
       case 'accounting': return <AccountingHubPage />; // Portal Contable multi-empresa

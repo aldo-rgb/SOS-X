@@ -138,7 +138,12 @@ export async function totalCanonicoDeOrden(
            0
          ) END::numeric AS flete,
          COALESCE(p.gex_total_cost, 0)::numeric AS gex
-       FROM packages p WHERE p.id = ANY($1::int[])
+       FROM packages p
+       WHERE p.id = ANY($1::int[])
+         -- Guia compensada (tarea 1282): EntregaX absorbe su costo por un
+         -- problema, asi que NO entra al cobro. Se excluye del total; el costo
+         -- original se conserva en la fila para reclamarlo al proveedor.
+         AND COALESCE(p.compensada, false) = false
      )
      SELECT
        (SELECT COALESCE(SUM(base),0) FROM g) AS base,
@@ -166,7 +171,9 @@ export async function totalCanonicoDeOrden(
         AND (aj.payment_reference IS NULL OR aj.payment_reference = $2)
         AND aj.guia_tracking IN (
           SELECT p.tracking_internal FROM packages p
-           WHERE p.id = ANY($1::int[]) OR p.master_id = ANY($1::int[]))`,
+           WHERE (p.id = ANY($1::int[]) OR p.master_id = ANY($1::int[]))
+             -- Compensada (tarea 1282): sus ajustes tampoco se cobran.
+             AND COALESCE(p.compensada, false) = false)`,
     [ids, paymentReference, tc],
   );
 

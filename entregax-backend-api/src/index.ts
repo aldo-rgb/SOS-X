@@ -194,6 +194,7 @@ import { listarCobroExcepciones, resolverCobroExcepcion } from './cobroExcepcion
 import { consultarBitacora } from './bitacoraCambios';
 import { listarReglasCobro, historialReglaCobro, actualizarReglaCobro } from './reglasCobro';
 import { resumenImpactoErrores, reaperturasPorFamilia, ensureErrorColumns, catalogoErrores, registrarRecuperacion } from './erroresSistema';
+import { ensureCompensacionColumns, compensarGuia, compensarPorGuia, descompensarGuia, listarCompensadas } from './compensaciones';
 import {
   createPaymentOrder,
   capturePaymentOrder,
@@ -2895,6 +2896,14 @@ app.get('/api/admin/cobro-excepciones', authenticateToken,
   requirePanelPermissionOrRoles('cobro_excepciones', [ROLES.SUPER_ADMIN, ROLES.ADMIN, ROLES.DIRECTOR], false), listarCobroExcepciones);
 app.patch('/api/admin/cobro-excepciones/:id', authenticateToken,
   requirePanelPermissionOrRoles('cobro_excepciones', [ROLES.SUPER_ADMIN, ROLES.ADMIN, ROLES.DIRECTOR], true), resolverCobroExcepcion);
+
+// Guías compensadas (tarea 1282): marcar/revertir es solo Dirección (lo valida
+// el propio controlador); listarlas es la vista de consulta.
+app.get('/api/admin/packages/compensadas', authenticateToken,
+  requireRole(ROLES.SUPER_ADMIN, ROLES.ADMIN, ROLES.DIRECTOR), listarCompensadas);
+app.post('/api/admin/packages/compensar-por-guia', authenticateToken, compensarPorGuia);
+app.post('/api/admin/packages/:id/compensar', authenticateToken, compensarGuia);
+app.post('/api/admin/packages/:id/descompensar', authenticateToken, descompensarGuia);
 
 // Bitácora de cambios por orden/guía (tarea 1245). CS+ (misma audiencia que el historial de órdenes).
 app.get('/api/admin/bitacora', authenticateToken, requireMinLevel(ROLES.CUSTOMER_SERVICE), consultarBitacora);
@@ -18932,4 +18941,6 @@ httpServer.listen(PORT, '0.0.0.0', () => {
   initCronJobs();
   // Asegurar columnas de impacto/familia/verificación en tasks (tareas 1248/1246).
   ensureErrorColumns().catch((e) => console.warn('[startup] ensureErrorColumns:', e?.message));
+  // Columnas de guías compensadas (tarea 1282).
+  ensureCompensacionColumns().catch((e) => console.warn('[startup] ensureCompensacionColumns:', e?.message));
 });
