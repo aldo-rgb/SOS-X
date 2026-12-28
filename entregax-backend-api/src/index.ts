@@ -17828,6 +17828,56 @@ app.post('/api/packages/save-guia-us', authenticateToken, requireMinLevel(ROLES.
   }
 });
 
+// --- Comentarios de una guía en el módulo Inventario por Servicio (tarea 1280) ---
+// China crea guías por error y las borra de MOJIE, pero quedan cargadas aquí;
+// los asesores piden confirmar si existen. Se reutiliza package_history (que ya
+// es la bitácora por guía) con status='comentario' para dejar un registro
+// fechado y con autor, sin tabla nueva.
+// GET: lista los comentarios de la guía (master + hijas), el más nuevo primero.
+app.get('/api/packages/by-guia/:guia/notas', authenticateToken, requireMinLevel(ROLES.COUNTER_STAFF), async (req: AuthRequest, res: Response) => {
+  try {
+    const guia = String(req.params.guia || '').trim();
+    if (!guia) return (res as any).status(400).json({ error: 'guia requerida' });
+    const r = await pool.query(`
+      SELECT ph.id, ph.notes, ph.created_at, ph.created_by,
+             COALESCE(u.full_name, 'Sistema') AS autor
+        FROM package_history ph
+        LEFT JOIN users u ON u.id = ph.created_by
+       WHERE ph.status = 'comentario'
+         AND ph.package_id IN (
+           SELECT id FROM packages
+            WHERE tracking_internal = $1 OR child_no = $1 OR child_no LIKE $1 || '-%'
+               OR master_id IN (SELECT id FROM packages WHERE tracking_internal = $1))
+       ORDER BY ph.created_at DESC`, [guia]);
+    return res.json({ ok: true, notas: r.rows });
+  } catch (err: any) {
+    return (res as any).status(500).json({ error: err.message });
+  }
+});
+// POST: agrega un comentario a la guía (se guarda en el master si existe).
+app.post('/api/packages/by-guia/:guia/notas', authenticateToken, requireMinLevel(ROLES.COUNTER_STAFF), async (req: AuthRequest, res: Response) => {
+  try {
+    const guia = String(req.params.guia || '').trim();
+    const nota = String((req.body || {}).nota || '').trim();
+    if (!guia) return (res as any).status(400).json({ error: 'guia requerida' });
+    if (!nota) return (res as any).status(400).json({ error: 'El comentario no puede ir vacío' });
+    if (nota.length > 2000) return (res as any).status(400).json({ error: 'El comentario es demasiado largo (máx 2000)' });
+    // El master es la guía base (sin sufijo); si no hay master, la propia guía.
+    const pk = await pool.query(
+      `SELECT id FROM packages WHERE tracking_internal = $1
+        ORDER BY (master_id IS NULL) DESC LIMIT 1`, [guia]);
+    if (pk.rowCount === 0) return (res as any).status(404).json({ error: 'Guía no encontrada' });
+    const pkgId = pk.rows[0].id;
+    const ins = await pool.query(
+      `INSERT INTO package_history (package_id, status, notes, created_by, created_at)
+       VALUES ($1, 'comentario', $2, $3, NOW()) RETURNING id, created_at`,
+      [pkgId, nota, req.user?.userId ?? null]);
+    return res.json({ ok: true, id: ins.rows[0].id, created_at: ins.rows[0].created_at });
+  } catch (err: any) {
+    return (res as any).status(500).json({ error: err.message });
+  }
+});
+
 // POST /api/packages/sync-from-entregax — sincroniza pago, instrucciones y dirección desde EntregaX
 app.post('/api/packages/sync-from-entregax', authenticateToken, requireMinLevel(ROLES.COUNTER_STAFF), async (req: AuthRequest, res: Response) => {
   try {

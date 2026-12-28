@@ -19,6 +19,7 @@ import KeyboardArrowUpIcon from '@mui/icons-material/KeyboardArrowUp';
 import EditIcon from '@mui/icons-material/Edit';
 import CheckIcon from '@mui/icons-material/Check';
 import CloseIcon from '@mui/icons-material/Close';
+import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
 import api from '../services/api';
 
 const ORANGE = '#F05A28';
@@ -256,6 +257,46 @@ export default function ServiceInventoryPage() {
   const [editingCosto, setEditingCosto] = useState<number | null>(null);
   const [costoInput, setCostoInput] = useState('');
   const [savingCosto, setSavingCosto] = useState(false);
+  // Comentarios por guía (tarea 1280): China crea guías por error y las borra de
+  // MOJIE; aquí se deja un registro fechado para confirmar si existen.
+  const [notesGuia, setNotesGuia] = useState<string | null>(null);
+  const [notesList, setNotesList] = useState<Array<{ id: number; notes: string; created_at: string; autor: string }>>([]);
+  const [notesLoading, setNotesLoading] = useState(false);
+  const [notesInput, setNotesInput] = useState('');
+  const [notesSaving, setNotesSaving] = useState(false);
+
+  const openNotes = useCallback(async (guia: string) => {
+    setNotesGuia(guia);
+    setNotesInput('');
+    setNotesList([]);
+    setNotesLoading(true);
+    try {
+      const res = await api.get(`/packages/by-guia/${encodeURIComponent(guia)}/notas`);
+      setNotesList(res.data?.notas || []);
+    } catch (e: any) {
+      setSnackbar({ open: true, message: e.response?.data?.error || 'No se pudieron cargar los comentarios', severity: 'error' });
+    } finally {
+      setNotesLoading(false);
+    }
+  }, []);
+
+  const addNote = useCallback(async () => {
+    const guia = notesGuia;
+    const nota = notesInput.trim();
+    if (!guia || !nota) return;
+    setNotesSaving(true);
+    try {
+      await api.post(`/packages/by-guia/${encodeURIComponent(guia)}/notas`, { nota });
+      setNotesInput('');
+      const res = await api.get(`/packages/by-guia/${encodeURIComponent(guia)}/notas`);
+      setNotesList(res.data?.notas || []);
+      setSnackbar({ open: true, message: 'Comentario agregado', severity: 'success' });
+    } catch (e: any) {
+      setSnackbar({ open: true, message: e.response?.data?.error || 'No se pudo agregar el comentario', severity: 'error' });
+    } finally {
+      setNotesSaving(false);
+    }
+  }, [notesGuia, notesInput]);
 
   // Filas sin pkg_id (DHL/marítimo viven en otras tablas) → usar sync-from-entregax
   // que enruta por servicio, en vez de /admin/packages/:id.
@@ -1019,6 +1060,7 @@ export default function ServiceInventoryPage() {
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
           <Typography variant="body2" fontWeight={700} fontFamily="monospace">{r.guia || '—'}</Typography>
           {r.guia && <Tooltip title="Copiar"><IconButton size="small" onClick={() => navigator.clipboard.writeText(r.guia)}><ContentCopyIcon sx={{ fontSize: 13 }} /></IconButton></Tooltip>}
+          {r.guia && <Tooltip title="Comentarios"><IconButton size="small" onClick={() => openNotes(r.guia)}><ChatBubbleOutlineIcon sx={{ fontSize: 13 }} /></IconButton></Tooltip>}
         </Box>
         {r.guia_corta && r.guia_corta !== r.guia && <Typography variant="caption" color="text.secondary" fontFamily="monospace">{r.guia_corta}</Typography>}
       </TableCell>
@@ -1150,6 +1192,7 @@ export default function ServiceInventoryPage() {
                 {r.guia || '—'}
               </Typography>
               {r.guia && <Tooltip title="Copiar"><IconButton size="small" onClick={e => { e.stopPropagation(); navigator.clipboard.writeText(r.guia); }}><ContentCopyIcon sx={{ fontSize: 13 }} /></IconButton></Tooltip>}
+              {r.guia && <Tooltip title="Comentarios"><IconButton size="small" onClick={e => { e.stopPropagation(); openNotes(r.guia); }}><ChatBubbleOutlineIcon sx={{ fontSize: 13 }} /></IconButton></Tooltip>}
               {isMasterRow && <Chip label={`${children.length} piez.`} size="small" sx={{ fontSize: '0.62rem', bgcolor: '#7B1FA2', color: '#fff', fontWeight: 700, height: 18 }} />}
             </Box>
             {r.guia_corta && r.guia_corta !== r.guia && <Typography variant="caption" color="text.secondary" fontFamily="monospace">{r.guia_corta}</Typography>}
@@ -1537,6 +1580,44 @@ export default function ServiceInventoryPage() {
       <Snackbar open={snackbar.open} autoHideDuration={3500} onClose={() => setSnackbar(s => ({ ...s, open: false }))} anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}>
         <Alert severity={snackbar.severity} onClose={() => setSnackbar(s => ({ ...s, open: false }))} sx={{ width: '100%' }}>{snackbar.message}</Alert>
       </Snackbar>
+
+      {/* Comentarios por guía (tarea 1280) */}
+      <Dialog open={notesGuia !== null} onClose={() => !notesSaving && setNotesGuia(null)} maxWidth="sm" fullWidth>
+        <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+          <ChatBubbleOutlineIcon fontSize="small" /> Comentarios · <span style={{ fontFamily: 'monospace' }}>{notesGuia}</span>
+        </DialogTitle>
+        <DialogContent dividers>
+          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1, mb: 2 }}>
+            <TextField
+              label="Agregar comentario" multiline minRows={2} fullWidth size="small"
+              placeholder="Ej.: China confirma que esta guía fue creada por error y no existe en MOJIE."
+              value={notesInput} onChange={e => setNotesInput(e.target.value)} disabled={notesSaving}
+            />
+            <Box sx={{ display: 'flex', justifyContent: 'flex-end' }}>
+              <Button variant="contained" size="small" onClick={addNote} disabled={notesSaving || !notesInput.trim()}>
+                {notesSaving ? 'Guardando…' : 'Agregar'}
+              </Button>
+            </Box>
+          </Box>
+          {notesLoading ? (
+            <Box sx={{ display: 'flex', justifyContent: 'center', py: 2 }}><CircularProgress size={22} /></Box>
+          ) : notesList.length === 0 ? (
+            <Typography variant="body2" color="text.secondary" sx={{ py: 1 }}>Sin comentarios todavía.</Typography>
+          ) : (
+            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+              {notesList.map(n => (
+                <Paper key={n.id} variant="outlined" sx={{ p: 1 }}>
+                  <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{n.notes}</Typography>
+                  <Typography variant="caption" color="text.secondary">{n.autor} · {fmt(n.created_at)}</Typography>
+                </Paper>
+              ))}
+            </Box>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setNotesGuia(null)} disabled={notesSaving}>Cerrar</Button>
+        </DialogActions>
+      </Dialog>
     </Box>
   );
 }
