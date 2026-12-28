@@ -3388,8 +3388,8 @@ export default function FinanceDashboardPage({ onBack }: { onBack?: () => void }
                                 </Typography>
                                 <Chip
                                   size="small"
-                                  label={v.status === 'pending_review' ? '⏳ Por revisar' : v.status === 'approved' ? '✅ Aprobado' : v.status === 'rejected' ? '❌ Rechazado' : v.status}
-                                  sx={{ fontSize: '0.65rem', fontWeight: 'bold', bgcolor: v.status === 'approved' ? '#E8F5E9' : v.status === 'rejected' ? '#FFEBEE' : '#FFF3E0', color: v.status === 'approved' ? '#2E7D32' : v.status === 'rejected' ? '#C62828' : '#E65100' }}
+                                  label={v.order_paid && v.status === 'pending_review' ? '✅ Aplicado' : v.status === 'pending_review' ? '⏳ Por revisar' : v.status === 'approved' ? '✅ Aprobado' : v.status === 'rejected' ? '❌ Rechazado' : v.status}
+                                  sx={{ fontSize: '0.65rem', fontWeight: 'bold', bgcolor: (v.status === 'approved' || (v.order_paid && v.status === 'pending_review')) ? '#E8F5E9' : v.status === 'rejected' ? '#FFEBEE' : '#FFF3E0', color: (v.status === 'approved' || (v.order_paid && v.status === 'pending_review')) ? '#2E7D32' : v.status === 'rejected' ? '#C62828' : '#E65100' }}
                                 />
                               </Box>
                             </Paper>
@@ -3490,8 +3490,8 @@ export default function FinanceDashboardPage({ onBack }: { onBack?: () => void }
                         <Box sx={{ textAlign: 'right' }}>
                           <Chip
                             size="small"
-                            label={v.status === 'pending_review' ? '⏳ Por revisar' : v.status === 'approved' ? '✅ Aprobado' : v.status === 'rejected' ? '❌ Rechazado' : v.status}
-                            sx={{ fontSize: '0.7rem', fontWeight: 'bold', bgcolor: v.status === 'approved' ? '#E8F5E9' : v.status === 'rejected' ? '#FFEBEE' : '#FFF3E0', color: v.status === 'approved' ? '#2E7D32' : v.status === 'rejected' ? '#C62828' : '#E65100' }}
+                            label={v.order_paid && v.status === 'pending_review' ? '✅ Aplicado' : v.status === 'pending_review' ? '⏳ Por revisar' : v.status === 'approved' ? '✅ Aprobado' : v.status === 'rejected' ? '❌ Rechazado' : v.status}
+                            sx={{ fontSize: '0.7rem', fontWeight: 'bold', bgcolor: (v.status === 'approved' || (v.order_paid && v.status === 'pending_review')) ? '#E8F5E9' : v.status === 'rejected' ? '#FFEBEE' : '#FFF3E0', color: (v.status === 'approved' || (v.order_paid && v.status === 'pending_review')) ? '#2E7D32' : v.status === 'rejected' ? '#C62828' : '#E65100' }}
                           />
                           <Typography variant="caption" display="block" color="text.secondary">
                             {new Date(v.created_at).toLocaleDateString('es-MX', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}

@@ -1202,6 +1202,20 @@ export const getAdminOrderVouchers = async (req: AuthRequest, res: Response) => 
       return res.status(404).json({ error: 'Orden no encontrada' });
     }
 
+    // ¿La orden ya está liquidada por cualquier vía (conciliación bancaria,
+    // efectivo, otro comprobante, OpenPay)? Tarea 1287: un comprobante seguía
+    // mostrándose "por validar" aunque su orden ya estuviera pagada y aplicada
+    // al estado de cuenta, porque esas dos vías (liquidar la orden vs. revisar
+    // el comprobante) llevan estados separados. Aquí derivamos el dato —sin
+    // tocar el status guardado del comprobante— para que la búsqueda lo pinte
+    // como aplicado cuando la orden ya está cobrada.
+    const paidProbe = await pool.query(
+      `SELECT ${ORDEN_YA_COBRADA('p')} AS order_paid
+         FROM pobox_payments p WHERE p.id = $1`,
+      [orderId]
+    );
+    const orderPaid = paidProbe.rows[0]?.order_paid === true;
+
     // Generate signed URLs for voucher images
     const vouchersWithUrls = await Promise.all(
       vouchers.rows.map(async (v: any) => {
@@ -1210,12 +1224,13 @@ export const getAdminOrderVouchers = async (req: AuthRequest, res: Response) => 
             v.file_url = await getSignedUrlForKey(v.file_key);
           } catch (e) { /* keep original url */ }
         }
+        v.order_paid = orderPaid;
         return v;
       })
     );
 
     return res.json({
-      order: order.rows[0],
+      order: { ...order.rows[0], order_paid: orderPaid },
       vouchers: vouchersWithUrls,
     });
   } catch (error: any) {
