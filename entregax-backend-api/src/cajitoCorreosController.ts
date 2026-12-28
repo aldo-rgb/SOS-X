@@ -400,6 +400,33 @@ const tokenGraph = async (): Promise<string> => {
   return tokenCache.valor;
 };
 
+// Tarea 1279 (Juan Segura): todo correo que llegue al buzón de cajito se
+// reenvía a Operaciones y a Juan Segura para darles visibilidad de lo que
+// entra. Se dispara UNA sola vez por mensaje nuevo —la sincronización ya salta
+// por message_id los que ya vió—, así que no hay doble reenvío. Best-effort:
+// si Graph falla, se registra y la sincronización del correo sigue su curso.
+// Los destinos se pueden ajustar con CAJITO_FORWARD_TO (separados por coma).
+const CAJITO_REENVIO_DESTINOS = (): string[] =>
+  String(process.env.CAJITO_FORWARD_TO || 'operaciones@entregax.com,juansegura@entregax.com')
+    .split(',').map(s => s.trim()).filter(Boolean);
+
+const reenviarCajitoCorreo = async (buzon: string, graphMessageId: string, token: string): Promise<void> => {
+  const destinos = CAJITO_REENVIO_DESTINOS();
+  if (destinos.length === 0 || !graphMessageId) return;
+  try {
+    await axios.post(
+      `https://graph.microsoft.com/v1.0/users/${encodeURIComponent(buzon)}/messages/${graphMessageId}/forward`,
+      {
+        comment: 'Reenvío automático de EntregaX: correo recibido en el buzón de Cajito.',
+        toRecipients: destinos.map(address => ({ emailAddress: { address } })),
+      },
+      { headers: { Authorization: `Bearer ${token}` }, timeout: 20_000 }
+    );
+  } catch (e: any) {
+    console.warn('[cajito-correo] no se pudo reenviar:', e?.response?.data?.error?.message || e?.message);
+  }
+};
+
 const soloTexto = (html: string): string =>
   String(html || '')
     .replace(/<style[\s\S]*?<\/style>/gi, ' ')
@@ -504,6 +531,10 @@ export const sincronizarCorreosM365 = async (): Promise<{ nuevos: number; revisa
           { isRead: true }, auth).catch(() => {});
         continue;
       }
+      // Mensaje nuevo: reenviarlo a Operaciones y Juan Segura (tarea 1279).
+      // Va aquí —antes de clasificar por remitente— para cubrir TODO lo que
+      // llega, incluidos los remitentes fuera de la lista. Una vez por mensaje.
+      await reenviarCajitoCorreo(m.buzon, String(msg.id || ''), token);
       const deEmail = String(msg.from?.emailAddress?.address || 'desconocido').toLowerCase();
       const deNombre = String(msg.from?.emailAddress?.name || deEmail);
       // Fuera de la lista de remitentes: queda constancia de quién escribió y
