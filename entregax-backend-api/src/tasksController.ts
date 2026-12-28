@@ -1605,7 +1605,7 @@ export const updateTask = async (req: Request, res: Response): Promise<any> => {
     if (b.priority !== undefined) set('priority', parseInt(String(b.priority)) || 0);
     // Error de Sistema: impacto en pesos / familia / verificación (tareas 1248 y 1246).
     if (b.impacto_mxn !== undefined) set('impacto_mxn', (b.impacto_mxn === null || b.impacto_mxn === '') ? null : Number(b.impacto_mxn));
-    if (b.impacto_tipo !== undefined) set('impacto_tipo', ['no_cobrado', 'cobrado_de_mas', 'en_riesgo'].includes(b.impacto_tipo) ? b.impacto_tipo : null);
+    if (b.impacto_tipo !== undefined) set('impacto_tipo', ['no_cobrado', 'cobrado_de_mas', 'en_riesgo', 'sin_impacto', 'por_determinar'].includes(b.impacto_tipo) ? b.impacto_tipo : null);
     if (b.impacto_guias !== undefined) set('impacto_guias', (b.impacto_guias === null || b.impacto_guias === '') ? null : (parseInt(String(b.impacto_guias)) || null));
     if (b.familia_error !== undefined) set('familia_error', b.familia_error ? String(b.familia_error).trim() : null);
     if (b.verificacion !== undefined) set('verificacion', b.verificacion ? String(b.verificacion) : null);
@@ -1915,8 +1915,12 @@ export const completeTask = async (req: Request, res: Response): Promise<any> =>
       if (v.error) return res.status(v.httpStatus || 400).json({
         error: v.error,
         es_error_sistema: true,
-        needs_verification: true,
-        can_force: esGerenciaODireccion((req as any).user?.role),
+        // Si falta el impacto, la UI debe pedir capturarlo (no ofrecer cierre
+        // forzado: forzar tampoco cierra sin impacto). Si es la verificación lo
+        // que falta, Gerencia/Dirección sí puede forzar con motivo.
+        needs_impact: v.needsImpact === true,
+        needs_verification: v.needsImpact !== true,
+        can_force: v.needsImpact !== true && esGerenciaODireccion((req as any).user?.role),
       });
     }
 

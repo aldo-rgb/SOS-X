@@ -1644,11 +1644,27 @@ function TaskDetail({ id, onClose, onChanged, notify }: any) {
   const [frequent, setFrequent] = useState<number[]>([]);
   const [delAttId, setDelAttId] = useState<number | null>(null); // confirmar borrar archivo
   const [forceConfirmOpen, setForceConfirmOpen] = useState(false); // pregunta doble: completar en espera sin revisión
+  // Error de Sistema (1248): captura de impacto obligatorio al cerrar y
+  // registro de la decisión de recuperación (solo Dirección).
+  const [impactOpen, setImpactOpen] = useState(false);
+  const [impactForm, setImpactForm] = useState<any>({ impacto_tipo: 'no_cobrado', impacto_mxn: '', impacto_guias: '', familia_error: '', familia_otro: '' });
+  const [recOpen, setRecOpen] = useState(false);
+  const [recForm, setRecForm] = useState<any>({ recuperacion_decision: 'recuperar', recuperado_mxn: '', condonado_mxn: '', recuperacion_nota: '' });
+  const [familias, setFamilias] = useState<string[]>([]);
 
   const reload = useCallback(async () => {
     try { const r = await axios.get(`${API_URL}/tasks/${id}`, H()); setData(r.data); } catch { /* */ }
   }, [id]);
   useEffect(() => { reload(); }, [reload]);
+
+  // Catálogo de familias de error (lista fija + "otro"). Solo se carga una vez.
+  useEffect(() => {
+    if (familias.length) return;
+    axios.get(`${API_URL}/tasks/error-sistema/catalogo`, H())
+      .then(r => setFamilias(r.data?.familias || []))
+      .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Cargar usuarios y categorías cuando el detalle es editable (para los selects inline).
   useEffect(() => {
@@ -1723,6 +1739,20 @@ function TaskDetail({ id, onClose, onChanged, notify }: any) {
       // incluido— sí puede cerrarla, con un motivo que queda en bitácora. Antes
       // esta pantalla solo mostraba el error y dejaba a Dirección sin salida.
       const d = e?.response?.data || {};
+      // Error de Sistema (1248): falta el impacto en pesos. Abrimos el diálogo
+      // para capturarlo (tipo + monto + guías + familia) y reintentar el cierre.
+      if (d.needs_impact) {
+        setBusy(false);
+        setImpactForm({
+          impacto_tipo: t?.impacto_tipo && t.impacto_tipo !== 'por_determinar' ? t.impacto_tipo : 'no_cobrado',
+          impacto_mxn: t?.impacto_mxn != null ? String(t.impacto_mxn) : '',
+          impacto_guias: t?.impacto_guias != null ? String(t.impacto_guias) : '',
+          familia_error: t?.familia_error && familias.includes(t.familia_error) ? t.familia_error : (t?.familia_error ? 'otro' : ''),
+          familia_otro: t?.familia_error && !familias.includes(t.familia_error) ? t.familia_error : '',
+        });
+        setImpactOpen(true);
+        return;
+      }
       if (d.es_error_sistema && d.can_force && !force) {
         setBusy(false);
         const motivo = window.prompt('Esta tarea de Error de Sistema no tiene la verificación (folio de guía/orden nueva). Como Dirección puedes cerrarla igual; el cierre forzado queda registrado. Escribe el motivo:') || '';
@@ -1742,6 +1772,69 @@ function TaskDetail({ id, onClose, onChanged, notify }: any) {
     }
     finally { setBusy(false); }
   };
+  // Captura de impacto + cierre (1248). Envía los campos de impacto junto con el
+  // complete; el backend los persiste y valida. 'sin_impacto' no pide monto.
+  const submitImpact = async () => {
+    const tipo = impactForm.impacto_tipo;
+    const familia = impactForm.familia_error === 'otro' ? String(impactForm.familia_otro || '').trim() : impactForm.familia_error;
+    if (!familia) { notify('Elige la familia del error', 'error'); return; }
+    if (tipo !== 'sin_impacto') {
+      const monto = Number(impactForm.impacto_mxn);
+      const guias = parseInt(String(impactForm.impacto_guias), 10);
+      if (!(monto > 0) || !(guias > 0)) { notify('Captura monto y número de guías (o marca "sin impacto económico")', 'error'); return; }
+    }
+    setBusy(true);
+    try {
+      const payload: any = {
+        impacto_tipo: tipo,
+        impacto_mxn: tipo === 'sin_impacto' ? null : Number(impactForm.impacto_mxn),
+        impacto_guias: tipo === 'sin_impacto' ? null : parseInt(String(impactForm.impacto_guias), 10),
+        familia_error: familia,
+      };
+      const res = await axios.post(`${API_URL}/tasks/${id}/complete`, payload, H());
+      setImpactOpen(false);
+      if (res.data?.awaiting_confirmation) {
+        notify('Tarea marcada como terminada · esperando confirmación de quien la asignó', 'success');
+        reload(); onChanged();
+      } else { notify('Tarea completada'); onChanged(); onClose(); }
+    } catch (e: any) {
+      const d = e?.response?.data || {};
+      // Si tras capturar el impacto aún falta la verificación, Dirección puede forzar.
+      if (d.es_error_sistema && d.can_force) {
+        setImpactOpen(false);
+        const motivo = window.prompt('Falta la verificación (folio de guía/orden nueva). Como Dirección puedes cerrarla igual; queda registrado. Motivo:') || '';
+        if (!motivo.trim()) { notify('Se necesita el motivo', 'error'); setBusy(false); return; }
+        try {
+          await axios.post(`${API_URL}/tasks/${id}/complete`, { ...( {
+            impacto_tipo: impactForm.impacto_tipo,
+            impacto_mxn: impactForm.impacto_tipo === 'sin_impacto' ? null : Number(impactForm.impacto_mxn),
+            impacto_guias: impactForm.impacto_tipo === 'sin_impacto' ? null : parseInt(String(impactForm.impacto_guias), 10),
+            familia_error: familia,
+          }), force_close_sin_verificacion: true, forced_reason: motivo.trim() }, H());
+          notify('Tarea cerrada · cierre forzado registrado'); onChanged(); onClose();
+        } catch (e2: any) { notify(e2?.response?.data?.error || 'No se pudo cerrar', 'error'); }
+        finally { setBusy(false); }
+        return;
+      }
+      notify(d.error || 'No se pudo completar', 'error');
+    } finally { setBusy(false); }
+  };
+
+  // Registrar la decisión de recuperación (1248 punto 2) — solo Dirección.
+  const submitRecuperacion = async () => {
+    setBusy(true);
+    try {
+      await axios.post(`${API_URL}/tasks/${id}/recuperacion`, {
+        recuperacion_decision: recForm.recuperacion_decision,
+        recuperado_mxn: recForm.recuperado_mxn === '' ? null : Number(recForm.recuperado_mxn),
+        condonado_mxn: recForm.condonado_mxn === '' ? null : Number(recForm.condonado_mxn),
+        recuperacion_nota: recForm.recuperacion_nota || null,
+      }, H());
+      setRecOpen(false); notify('Decisión de recuperación registrada'); reload(); onChanged();
+    } catch (e: any) { notify(e?.response?.data?.error || 'No se pudo registrar', 'error'); }
+    finally { setBusy(false); }
+  };
+
   // Cierre forzado PROACTIVO para Dirección en tareas de Error de Sistema, sin
   // depender de que el backend devuelva las banderas en el error (eso dejaba a
   // Dirección sin salida si algo del round-trip fallaba). No bloquea ningún
@@ -2471,6 +2564,19 @@ function TaskDetail({ id, onClose, onChanged, notify }: any) {
                 Cerrar sin verificación (Dirección)
               </Button>
             )}
+            {PUEDE_VER_EQUIPO && t.board_name === 'Error de Sistema' && (
+              <Button variant="text" disabled={busy} onClick={() => {
+                setRecForm({
+                  recuperacion_decision: t.recuperacion_decision || 'recuperar',
+                  recuperado_mxn: t.recuperado_mxn != null ? String(t.recuperado_mxn) : '',
+                  condonado_mxn: t.condonado_mxn != null ? String(t.condonado_mxn) : '',
+                  recuperacion_nota: t.recuperacion_nota || '',
+                });
+                setRecOpen(true);
+              }} sx={{ fontWeight: 700, color: '#1E7D34' }}>
+                Recuperación
+              </Button>
+            )}
             <Button onClick={onClose}>Cerrar</Button>
           </DialogActions>
 
@@ -2496,6 +2602,88 @@ function TaskDetail({ id, onClose, onChanged, notify }: any) {
               <Button variant="contained" onClick={() => { setForceConfirmOpen(false); complete(true); }}
                 sx={{ bgcolor: '#2E7D46', '&:hover': { bgcolor: '#25683a' }, fontWeight: 700 }}>
                 Sí, completar
+              </Button>
+            </DialogActions>
+          </Dialog>
+
+          {/* Impacto en pesos obligatorio para cerrar (Error de Sistema · 1248) */}
+          <Dialog open={impactOpen} onClose={() => setImpactOpen(false)} maxWidth="xs" fullWidth
+            PaperProps={{ sx: { borderRadius: 3, overflow: 'hidden' } }}>
+            <Box sx={{ bgcolor: '#FDECEA', px: 3, pt: 2.5, pb: 2 }}>
+              <Typography sx={{ fontWeight: 800, fontSize: '1.05rem', color: '#B23F12' }}>Impacto del error</Typography>
+              <Typography variant="caption" sx={{ color: '#7a4f04' }}>Obligatorio para cerrar. Si aún no lo sabes, deja la tarea abierta.</Typography>
+            </Box>
+            <DialogContent sx={{ pt: 2.5, display: 'flex', flexDirection: 'column', gap: 1.6 }}>
+              <FormControl size="small" fullWidth>
+                <InputLabel>Tipo de impacto</InputLabel>
+                <Select label="Tipo de impacto" value={impactForm.impacto_tipo}
+                  onChange={e => setImpactForm({ ...impactForm, impacto_tipo: e.target.value })}>
+                  <MenuItem value="no_cobrado">No cobrado (dejamos de percibir)</MenuItem>
+                  <MenuItem value="cobrado_de_mas">Cobrado de más (al cliente)</MenuItem>
+                  <MenuItem value="en_riesgo">En riesgo (detectado antes de cobrar)</MenuItem>
+                  <MenuItem value="sin_impacto">Sin impacto económico</MenuItem>
+                </Select>
+              </FormControl>
+              {impactForm.impacto_tipo !== 'sin_impacto' && (
+                <Box sx={{ display: 'flex', gap: 1.2 }}>
+                  <TextField size="small" label="Monto (MXN)" type="number" fullWidth
+                    value={impactForm.impacto_mxn} onChange={e => setImpactForm({ ...impactForm, impacto_mxn: e.target.value })} />
+                  <TextField size="small" label="N° de guías/órdenes" type="number" fullWidth
+                    value={impactForm.impacto_guias} onChange={e => setImpactForm({ ...impactForm, impacto_guias: e.target.value })} />
+                </Box>
+              )}
+              <FormControl size="small" fullWidth>
+                <InputLabel>Familia del error</InputLabel>
+                <Select label="Familia del error" value={impactForm.familia_error}
+                  onChange={e => setImpactForm({ ...impactForm, familia_error: e.target.value })}>
+                  {familias.map(f => <MenuItem key={f} value={f}>{f}</MenuItem>)}
+                </Select>
+              </FormControl>
+              {impactForm.familia_error === 'otro' && (
+                <TextField size="small" label="¿Cuál familia?" fullWidth
+                  value={impactForm.familia_otro} onChange={e => setImpactForm({ ...impactForm, familia_otro: e.target.value })} />
+              )}
+            </DialogContent>
+            <DialogActions sx={{ px: 3, pb: 2.5 }}>
+              <Button onClick={() => setImpactOpen(false)} sx={{ color: 'text.secondary' }}>Cancelar</Button>
+              <Button variant="contained" onClick={submitImpact} disabled={busy}
+                sx={{ bgcolor: '#2E7D46', '&:hover': { bgcolor: '#25683a' }, fontWeight: 700 }}>
+                Guardar y cerrar
+              </Button>
+            </DialogActions>
+          </Dialog>
+
+          {/* Decisión de recuperación (Error de Sistema · 1248, solo Dirección) */}
+          <Dialog open={recOpen} onClose={() => setRecOpen(false)} maxWidth="xs" fullWidth
+            PaperProps={{ sx: { borderRadius: 3, overflow: 'hidden' } }}>
+            <Box sx={{ bgcolor: '#E6F4EA', px: 3, pt: 2.5, pb: 2 }}>
+              <Typography sx={{ fontWeight: 800, fontSize: '1.05rem', color: '#1E7D34' }}>Recuperación</Typography>
+              <Typography variant="caption" sx={{ color: '#2E7D46' }}>Queda registrado quién decidió y cuándo.</Typography>
+            </Box>
+            <DialogContent sx={{ pt: 2.5, display: 'flex', flexDirection: 'column', gap: 1.6 }}>
+              <FormControl size="small" fullWidth>
+                <InputLabel>Decisión</InputLabel>
+                <Select label="Decisión" value={recForm.recuperacion_decision}
+                  onChange={e => setRecForm({ ...recForm, recuperacion_decision: e.target.value })}>
+                  <MenuItem value="recuperar">Recuperar</MenuItem>
+                  <MenuItem value="condonar">Condonar</MenuItem>
+                  <MenuItem value="pendiente">Pendiente de decisión</MenuItem>
+                </Select>
+              </FormControl>
+              <Box sx={{ display: 'flex', gap: 1.2 }}>
+                <TextField size="small" label="Recuperado (MXN)" type="number" fullWidth
+                  value={recForm.recuperado_mxn} onChange={e => setRecForm({ ...recForm, recuperado_mxn: e.target.value })} />
+                <TextField size="small" label="Condonado (MXN)" type="number" fullWidth
+                  value={recForm.condonado_mxn} onChange={e => setRecForm({ ...recForm, condonado_mxn: e.target.value })} />
+              </Box>
+              <TextField size="small" label="Nota (opcional)" fullWidth multiline minRows={2}
+                value={recForm.recuperacion_nota} onChange={e => setRecForm({ ...recForm, recuperacion_nota: e.target.value })} />
+            </DialogContent>
+            <DialogActions sx={{ px: 3, pb: 2.5 }}>
+              <Button onClick={() => setRecOpen(false)} sx={{ color: 'text.secondary' }}>Cancelar</Button>
+              <Button variant="contained" onClick={submitRecuperacion} disabled={busy}
+                sx={{ bgcolor: '#2E7D46', '&:hover': { bgcolor: '#25683a' }, fontWeight: 700 }}>
+                Registrar
               </Button>
             </DialogActions>
           </Dialog>

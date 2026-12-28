@@ -193,7 +193,7 @@ import {
 import { listarCobroExcepciones, resolverCobroExcepcion } from './cobroExcepciones';
 import { consultarBitacora } from './bitacoraCambios';
 import { listarReglasCobro, historialReglaCobro, actualizarReglaCobro } from './reglasCobro';
-import { resumenImpactoErrores, reaperturasPorFamilia, ensureErrorColumns } from './erroresSistema';
+import { resumenImpactoErrores, reaperturasPorFamilia, ensureErrorColumns, catalogoErrores, registrarRecuperacion } from './erroresSistema';
 import {
   createPaymentOrder,
   capturePaymentOrder,
@@ -15628,6 +15628,8 @@ app.get('/api/tasks/schedules', authenticateToken, tasksListSchedules);
 // Error de Sistema: resumen mensual de impacto (1248) y reaperturas (1246). Literales, van antes de /:id.
 app.get('/api/tasks/error-sistema/resumen', authenticateToken, resumenImpactoErrores);
 app.get('/api/tasks/error-sistema/reaperturas', authenticateToken, reaperturasPorFamilia);
+app.get('/api/tasks/error-sistema/catalogo', authenticateToken, catalogoErrores);
+app.post('/api/tasks/:id/recuperacion', authenticateToken, registrarRecuperacion);
 app.get('/api/tasks', authenticateToken, tasksList);
 app.post('/api/tasks', authenticateToken, tasksCreate);
 app.get('/api/tasks/:id', authenticateToken, tasksGet);
