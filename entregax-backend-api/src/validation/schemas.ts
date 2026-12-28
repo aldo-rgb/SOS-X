@@ -158,6 +158,11 @@ export const applyCreditPoboxSchema = z
 export const applyWalletPoboxSchema = z
   .object({
     wallet_amount: z.number().positive().max(1_000_000),
+    // El botón del asesor manda `source` ('advisor'/'client') para desambiguar
+    // la tabla de la orden (ids de advisor_payment_orders y pobox_payments se
+    // traslapan). El handler ya lo valida; aquí solo evitamos que .strict() lo
+    // rechace con "Unrecognized key: source" (tarea 1183).
+    source: z.string().trim().max(20).optional(),
   })
   .strict();
 
