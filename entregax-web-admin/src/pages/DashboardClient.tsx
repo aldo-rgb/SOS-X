@@ -5527,7 +5527,17 @@ export default function DashboardClient() {
           return 0;
         case 'in_transit': return 1;
         case 'in_transit_mx': return 2;
-        case 'received_cedis': return 3;
+        // "Recibido (MTY)" = paso 2. Faltaban los estados received_mty/cdmx/gdl/qro:
+        // sin ellos, una guia con badge "RECIBIDO EN CEDIS MTY" caia al default y el
+        // stepper se quedaba en el paso 1 (tarea 1273). received_cedis es el mismo
+        // hito (recibido en cedis), antes mal puesto en 3/Procesando.
+        case 'received_cedis':
+        case 'received_mty':
+        case 'received_cdmx':
+        case 'received_gdl':
+        case 'received_qro':
+        case 'arrived_mexico':
+        case 'at_cedis': return 2;
         case 'in_transit_mty': return 4;
         case 'processing': return 3;
         case 'customs':
