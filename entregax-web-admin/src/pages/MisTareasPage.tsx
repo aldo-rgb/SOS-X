@@ -2559,12 +2559,12 @@ function TaskDetail({ id, onClose, onChanged, notify }: any) {
                 Reabrir
               </Button>
             )}
-            {PUEDE_VER_EQUIPO && t.board_name === 'Error de Sistema' && t.status !== 'completed' && (
+            {PUEDE_VER_EQUIPO && t.board_name === 'Error de Sistema' && !t.creada_por_cajito && t.status !== 'completed' && (
               <Button variant="text" color="error" disabled={busy} onClick={forzarCierre} sx={{ fontWeight: 700 }}>
                 Cerrar sin verificación (Dirección)
               </Button>
             )}
-            {PUEDE_VER_EQUIPO && t.board_name === 'Error de Sistema' && (
+            {PUEDE_VER_EQUIPO && t.board_name === 'Error de Sistema' && !t.creada_por_cajito && (
               <Button variant="text" disabled={busy} onClick={() => {
                 setRecForm({
                   recuperacion_decision: t.recuperacion_decision || 'recuperar',
