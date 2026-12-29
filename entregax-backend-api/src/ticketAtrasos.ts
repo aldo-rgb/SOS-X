@@ -1,7 +1,7 @@
 /**
  * VIGILANCIA DE TICKETS ATRASADOS
  *
- * Dos avisos y una tarea, todos los días a las 11:00 (Monterrey):
+ * Dos avisos y una tarea, los lunes a las 11:00 (Monterrey):
  *
  *  1. Resumen a dirección: cuántos tickets llevan más de 3 días hábiles sin
  *     resolver. Va a super_admin, admin y dirección siempre; a Atención a
@@ -317,23 +317,12 @@ export async function escalarTicketsMuyAtrasados(): Promise<{ escalados: number 
   return { escalados };
 }
 
-/** Corrida diaria completa (la llama el cron de las 11:00). */
+/** Corrida semanal (la llama el cron de los lunes 11:00). */
 export async function revisarTicketsAtrasados(): Promise<void> {
   try {
     await ensureSchema();
-    // El escalamiento de los que pasan de 4 días corre todos los días hábiles:
-    // un ticket que se vuelve crítico el jueves no puede esperar al lunes.
     await escalarTicketsMuyAtrasados();
-    // El resumen a Dirección (+3 días) solo los lunes: es visibilidad, no
-    // acción, y diario se volvía ruido. Una foto semanal basta.
-    const esLunes = new Intl.DateTimeFormat('en-US', {
-      timeZone: 'America/Mexico_City', weekday: 'short',
-    }).format(new Date()) === 'Mon';
-    if (esLunes) {
-      await resumenDiarioTicketsAtrasados();
-    } else {
-      console.log('[atrasos] resumen +3 días: hoy no es lunes, se omite.');
-    }
+    await resumenDiarioTicketsAtrasados();
   } catch (e: any) {
     console.error('[atrasos] revisarTicketsAtrasados:', e?.message || e);
   }
