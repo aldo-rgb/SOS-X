@@ -1100,113 +1100,72 @@ export const startChartbackIPromotionCron = () => {
  * el servidor reinicia el lunes.
  */
 /**
- * CRON JOB: recordatorio de tareas paradas en "esperando confirmación"
+ * CRON JOB: resumen semanal de tareas paradas en "esperando confirmación"
  *
  * Cuando el responsable termina una tarea, esta NO se cierra: pasa a
- * 'awaiting_confirmation' y solo quien la asignó puede darla por buena. El
- * aviso in-app se manda una sola vez, en el momento; si esa persona no lo ve
- * (o lo marca como leído sin actuar), la tarea se queda parada sin que nada
- * vuelva a avisar. Medido sobre las urgentes: el trabajo se entrega en ~8 h,
- * pero la confirmación tarda ~2.6 días — el 76% del ciclo es esta espera.
+ * 'awaiting_confirmation' y solo quien la asignó puede darla por buena.
  *
- * Corre L-V a las 10:30 y 16:00 (MX):
- *   · avisa a quien asignó la tarea si lleva más de 20 h esperando
- *   · máximo un recordatorio cada 24 h por tarea (no se vuelve spam)
- *   · a partir de 3 días también le copia al responsable, para que sepa que su
- *     entrega está atorada del otro lado
+ * Antes se perseguía tarea por tarea dos veces al día; se volvía ruido. Ahora
+ * es UN solo resumen los lunes a las 10:30 (MX): a cada persona que tenga
+ * tareas esperando SU confirmación le llega cuántas son, con la lista de las
+ * primeras. No le copia al responsable y no avisa por cada una.
  */
 export const startAwaitingConfirmationReminderCron = () => {
-  const HORAS_MINIMAS = 20;      // no molestar antes de que pase una jornada
-  const DIAS_PARA_COPIAR = 3;    // a partir de aquí también se entera el responsable
-
   const correr = async () => {
-    console.log('👀 [CRON] Revisando tareas paradas en espera de confirmación...');
+    console.log('👀 [CRON] Resumen semanal de tareas en espera de confirmación...');
     try {
-      await pool.query(
-        `ALTER TABLE tasks ADD COLUMN IF NOT EXISTS confirmation_reminder_sent_at TIMESTAMPTZ`
-      ).catch(() => {});
+      const rows = (await pool.query(
+        `SELECT created_by AS uid, COUNT(*)::int AS n,
+                (array_agg(title ORDER BY awaiting_since ASC))[1:6] AS titulos
+           FROM (
+             SELECT t.id, t.title, t.created_by,
+                    COALESCE(
+                      (SELECT MAX(a.created_at) FROM task_activity a
+                        WHERE a.task_id = t.id AND a.action = 'awaiting_confirmation'),
+                      t.updated_at
+                    ) AS awaiting_since
+               FROM tasks t
+              WHERE t.status = 'awaiting_confirmation'
+                AND t.created_by IS NOT NULL
+                AND COALESCE(t.assignee_id, 0) <> t.created_by
+           ) s
+          GROUP BY created_by
+         HAVING COUNT(*) > 0`
+      )).rows;
 
-      const r = await pool.query(
-        `SELECT t.id, t.title, t.created_by, t.assignee_id,
-                au.full_name AS assignee_name,
-                COALESCE(
-                  (SELECT MAX(a.created_at) FROM task_activity a
-                    WHERE a.task_id = t.id AND a.action = 'awaiting_confirmation'),
-                  t.updated_at
-                ) AS awaiting_since
-           FROM tasks t
-           LEFT JOIN users au ON au.id = t.assignee_id
-          WHERE t.status = 'awaiting_confirmation'
-            AND t.created_by IS NOT NULL
-            AND COALESCE(t.assignee_id, 0) <> t.created_by
-            AND (t.confirmation_reminder_sent_at IS NULL
-                 OR t.confirmation_reminder_sent_at < NOW() - INTERVAL '24 hours')
-          ORDER BY awaiting_since ASC
-          LIMIT 200`
-      );
-
+      const { createCustomNotification } = await import('./notificationController');
       const { sendPushToUsers } = await import('./pushService');
       let avisados = 0;
 
-      for (const t of r.rows) {
-        const desde = t.awaiting_since ? new Date(t.awaiting_since) : null;
-        if (!desde) continue;
-        const horas = (Date.now() - desde.getTime()) / 3600000;
-        if (horas < HORAS_MINIMAS) continue;
-
-        const dias = Math.floor(horas / 24);
-        const espera = dias >= 1 ? `${dias} día${dias === 1 ? '' : 's'}` : `${Math.round(horas)} horas`;
-        const quien = t.assignee_name || 'El responsable';
-        const titulo = '⏳ Tarea esperando tu confirmación';
-        const msg = `${quien} terminó "${t.title}" hace ${espera} y sigue sin confirmarse. Ábrela para cerrarla o pedir cambios.`;
-        const data = { task_id: t.id, awaiting_confirmation: true, reminder: true };
-
-        // A quien asignó la tarea: le toca confirmar.
-        const destinatarios: number[] = [Number(t.created_by)];
-        // Ya lleva demasiado: el responsable también debe enterarse de que su
-        // entrega está detenida esperando a alguien más.
-        if (horas >= DIAS_PARA_COPIAR * 24 && t.assignee_id) destinatarios.push(Number(t.assignee_id));
-
-        for (const uid of destinatarios) {
-          const esResponsable = uid === Number(t.assignee_id);
-          await pool.query(
-            `INSERT INTO notifications (user_id, type, title, message, icon, action_url, data)
-             VALUES ($1, 'task', $2, $3, 'clock-outline', '/tareas', $4)`,
-            [
-              uid,
-              esResponsable ? '⏳ Tu entrega sigue sin confirmarse' : titulo,
-              esResponsable
-                ? `"${t.title}" lleva ${espera} esperando confirmación de quien la asignó.`
-                : msg,
-              JSON.stringify(data),
-            ]
-          ).catch(() => {});
-        }
-
-        // Push sin tope de horario: el cron ya corre solo en horario laboral,
-        // así que filtrar otra vez por hora solo lo silenciaría de más.
-        await sendPushToUsers(destinatarios, {
-          title: titulo,
-          body: msg,
-          data: { screen: 'MyTasks', task_id: String(t.id), awaiting_confirmation: 'true', reminder: 'true' },
-          notificationType: 'task_completed',
-        }).catch(() => {});
-
-        await pool.query(
-          `UPDATE tasks SET confirmation_reminder_sent_at = NOW() WHERE id = $1`, [t.id]
-        ).catch(() => {});
+      for (const r of rows) {
+        const uid = Number(r.uid); const n = Number(r.n);
+        if (!uid || n <= 0) continue;
+        const titulo = `🗂️ ${n} tarea${n === 1 ? '' : 's'} esperando tu confirmación`;
+        const lista = (r.titulos || []).map((x: string) => `• ${x}`).join('\n');
+        const cuerpo =
+          `Tienes ${n} tarea${n === 1 ? '' : 's'} terminada${n === 1 ? '' : 's'} esperando tu visto bueno. ` +
+          `Ábrelas en Mis Tareas para cerrarlas o pedir cambios.` +
+          (lista ? `\n${lista}${n > 6 ? '\n…y más' : ''}` : '');
+        try {
+          await createCustomNotification(uid, titulo, cuerpo, 'task', 'clock-outline', { screen: 'MyTasks' }, '/tareas');
+          await sendPushToUsers([uid], {
+            title: titulo,
+            body: `Tienes ${n} tarea${n === 1 ? '' : 's'} esperando tu confirmación. Ábrelas en Mis Tareas.`,
+            data: { screen: 'MyTasks', awaiting_confirmation: 'true', reminder: 'true' },
+            notificationType: 'task_completed',
+          });
+        } catch (e: any) { console.warn('[CRON] resumen confirmación user', uid, e?.message); }
         avisados++;
       }
 
-      console.log(`✅ [CRON] Recordatorios de confirmación enviados: ${avisados} (de ${r.rows.length} candidatas)`);
+      console.log(`✅ [CRON] Resumen de tareas por confirmar enviado a ${avisados} personas`);
     } catch (err: any) {
-      console.error('❌ [CRON] Error en recordatorio de confirmación:', err.message);
+      console.error('❌ [CRON] Error en resumen de confirmación:', err.message);
     }
   };
 
-  cron.schedule('30 10 * * 1-5', correr, { timezone: 'America/Mexico_City' });
-  cron.schedule('0 16 * * 1-5', correr, { timezone: 'America/Mexico_City' });
-  console.log('📅 [CRON] Recordatorio de tareas por confirmar: L-V 10:30 y 16:00 (MX)');
+  cron.schedule('30 10 * * 1', correr, { timezone: 'America/Mexico_City' });
+  console.log('📅 [CRON] Resumen de tareas por confirmar: lunes 10:30 (MX)');
 };
 
 /**
