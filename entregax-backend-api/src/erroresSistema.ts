@@ -216,6 +216,16 @@ export async function validarCierreErrorSistema(opts: {
   taskId: number; assigneeId: number; uid: number; role: any; body: any;
 }): Promise<{ error?: string; httpStatus?: number; forced?: boolean; needsImpact?: boolean }> {
   const { taskId, assigneeId, uid, role, body } = opts;
+
+  // ── Exención: tareas creadas por Cajito ──
+  // Las abre Cajito solo, al llegar el ticket; nadie "apretó el botón" para
+  // asignarlas. Pedirles la ceremonia completa (impacto + folio de verificación)
+  // es fricción sobre algo que no nació de una acción humana. Por decisión de
+  // Dirección, estas se cierran sin verificación ni captura de impacto.
+  const cajRow = await pool.query(
+    `SELECT COALESCE(creada_por_cajito, FALSE) AS cajito FROM tasks WHERE id = $1`, [taskId]);
+  if (cajRow.rows[0]?.cajito === true) return {};
+
   const forced = body?.force_close_sin_verificacion === true || String(body?.force_close_sin_verificacion) === 'true';
 
   // ── Impacto obligatorio para cerrar (1248, decisión de Aldo) ──
