@@ -321,8 +321,19 @@ export async function escalarTicketsMuyAtrasados(): Promise<{ escalados: number 
 export async function revisarTicketsAtrasados(): Promise<void> {
   try {
     await ensureSchema();
+    // El escalamiento de los que pasan de 4 días corre todos los días hábiles:
+    // un ticket que se vuelve crítico el jueves no puede esperar al lunes.
     await escalarTicketsMuyAtrasados();
-    await resumenDiarioTicketsAtrasados();
+    // El resumen a Dirección (+3 días) solo los lunes: es visibilidad, no
+    // acción, y diario se volvía ruido. Una foto semanal basta.
+    const esLunes = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'America/Mexico_City', weekday: 'short',
+    }).format(new Date()) === 'Mon';
+    if (esLunes) {
+      await resumenDiarioTicketsAtrasados();
+    } else {
+      console.log('[atrasos] resumen +3 días: hoy no es lunes, se omite.');
+    }
   } catch (e: any) {
     console.error('[atrasos] revisarTicketsAtrasados:', e?.message || e);
   }
