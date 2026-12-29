@@ -56,11 +56,10 @@ export async function guardarCompletadaEnResumen(userId: number, taskId: number,
       && Number(x.assignee_id) !== Number(userId)
       && String(x.linked_type || '') !== 'lead';
     if (laEncargo) return false;
-    await ensureSchema();
-    await pool.query(
-      `INSERT INTO task_completadas_resumen (user_id, task_id, linea) VALUES ($1, $2, $3)
-       ON CONFLICT (user_id, task_id) WHERE enviado_at IS NULL DO NOTHING`,
-      [userId, taskId, String(linea || '').replace(/^✅\s*/, '').slice(0, 300)]);
+    // El resumen de las 6 pm se retiró (ya no era necesario). Estas completadas
+    // eran ruido y se agrupaban ahí; ahora simplemente se silencian. Las que él
+    // ENCARGÓ (arriba) siguen avisando una por una. Devolver true suprime el
+    // aviso inmediato sin guardar nada.
     return true;
   } catch (e: any) {
     console.warn('[resumen completadas] no se pudo guardar:', e?.message);
@@ -109,6 +108,8 @@ export async function enviarResumenCompletadas(): Promise<void> {
 }
 
 export const startResumenCompletadasCron = () => {
-  cron.schedule('0 18 * * 1-5', enviarResumenCompletadas, { timezone: 'America/Monterrey' });
-  console.log('📅 [CRON] Resumen de tareas completadas: L-V 6:00 pm (MTY)');
+  // Resumen retirado por decisión de Dirección: ya no se envía la notificación
+  // "N tareas completadas hoy". Las completadas de ruido se silencian en
+  // guardarCompletadaEnResumen; las encargadas siguen avisando una por una.
+  console.log('⏸️  [CRON] Resumen de tareas completadas: desactivado');
 };
